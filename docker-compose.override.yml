@@ -1,0 +1,66 @@
+services:
+  dashboard:
+    image: openwisp/openwisp-dashboard:${OPENWISP_IMAGE_TAG}
+    environment:
+      - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - PYTHONPATH=/opt/openwisp/plugins/python
+    volumes:
+      - ./plugins/python:/opt/openwisp/plugins/python:rw
+
+  api:
+    image: openwisp/openwisp-api:${OPENWISP_IMAGE_TAG}
+    environment:
+      - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - PYTHONPATH=/opt/openwisp/plugins/python
+    volumes:
+      - ./plugins/python:/opt/openwisp/plugins/python:rw
+
+  websocket:
+    image: openwisp/openwisp-websocket:${OPENWISP_IMAGE_TAG}
+    environment:
+      - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - PYTHONPATH=/opt/openwisp/plugins/python
+    volumes:
+      - ./plugins/python:/opt/openwisp/plugins/python:rw
+
+  celery:
+    image: openwisp/openwisp-dashboard:${OPENWISP_IMAGE_TAG}
+    environment:
+      - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - PYTHONPATH=/opt/openwisp/plugins/python
+    volumes:
+      - ./plugins/python:/opt/openwisp/plugins/python:rw
+
+  celery_monitoring:
+    image: openwisp/openwisp-dashboard:${OPENWISP_IMAGE_TAG}
+    environment:
+      - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - PYTHONPATH=/opt/openwisp/plugins/python
+    volumes:
+      - ./plugins/python:/opt/openwisp/plugins/python:rw
+
+  celerybeat:
+    image: openwisp/openwisp-dashboard:${OPENWISP_IMAGE_TAG}
+    environment:
+      - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - PYTHONPATH=/opt/openwisp/plugins/python
+    volumes:
+      - ./plugins/python:/opt/openwisp/plugins/python:rw
+
+  nginx:
+    image: openwisp/openwisp-nginx:${OPENWISP_IMAGE_TAG}
+
+  freeradius:
+    image: openwisp/openwisp-freeradius:${OPENWISP_IMAGE_TAG}
+
+  openvpn:
+    image: openwisp/openwisp-openvpn:${OPENWISP_IMAGE_TAG}
+
+  postfix:
+    image: openwisp/openwisp-postfix:${OPENWISP_IMAGE_TAG}
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.23.0.0/16

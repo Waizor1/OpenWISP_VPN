@@ -1,0 +1,346 @@
+Passwall2 OpenWISP Implementation Plan
+======================================
+
+This document describes the planned next work for evolving the current
+Passwall2/OpenWISP baseline into a robust management workflow.
+
+The companion architecture guidance lives in
+``docs/developer/passwall2-openwisp-architecture.rst`` and should be read
+alongside this roadmap.
+
+Scope
+-----
+
+In scope:
+
+- Passwall2 management inside this repository's OpenWISP extension;
+- server-side domain, service, admin, and API work needed to manage Passwall2
+  safely through OpenWISP;
+- rollout, validation, and operational readiness for the supported workflow.
+
+Out of scope for this plan:
+
+- replacing Passwall2 with another router proxy system;
+- undocumented live-router shortcuts that bypass OpenWISP safety checks;
+- promising full Passwall2 feature parity before the support matrix exists.
+
+Current Baseline
+----------------
+
+Implemented now:
+
+- per-device ``Passwall2Profile`` creation and admin integration;
+- managed rendering for core Passwall2 profile, node, subscription, and socks
+  service objects;
+- explicit ``disabled``, ``staged``, and ``live`` publication modes;
+- import of existing ``/etc/config/passwall2`` into draft mode with preserved
+  raw sections and an imported-vs-rendered diff;
+- template attach/detach logic tied to management mode and device/config
+  deactivation safeguards.
+
+Known limitations:
+
+- no device-driven import/sync pipeline yet;
+- no first-class conflict workflow beyond warnings, raw-section preservation,
+  and manual diff review;
+- no dedicated shared API/service contract for non-admin clients;
+- no full apply/rollback orchestration with explicit job states;
+- no end-to-end validation matrix for real router scenarios;
+- no reusable shared or baseline profile that fans out safely into device
+  drafts;
+- no native-like Passwall workflow beyond the current model subset and import /
+  diff / preview admin tooling.
+
+Target End State
+----------------
+
+The desired end state is robust Passwall2 management through OpenWISP with the
+following properties:
+
+- OpenWISP can discover, import, diff, and reconcile router Passwall2 state;
+- supported and unsupported Passwall2 sections are explicitly documented;
+- operators get a progressive native-like Passwall UI for supported sections,
+  with explicit fallback for unsupported ones;
+- reusable baseline revisions can be rolled out broadly without bypassing the
+  existing per-device safety path;
+- operators can resolve conflicts before OpenWISP takes over live config;
+- business rules live in reusable services instead of only admin forms;
+- staging, apply, live takeover, and rollback are explicit controlled steps;
+- the workflow is backed by automated tests and operational runbooks.
+
+Key target decisions:
+
+- ``native-like`` should mean progressive modeling of real Passwall workflows,
+  not a giant raw-config editor and not premature claims of full LuCI parity;
+- a shared baseline should materialize into device-level drafts and staged
+  revisions instead of publishing straight to routers;
+- broad rollout should use cohort selection, staged promotion, and device-level
+  halt signals rather than fleet-wide live replacement.
+
+Architecture Direction
+----------------------
+
+The implementation should keep clear boundaries:
+
+- domain layer: Passwall2 profile invariants, support matrix, conflict model,
+  import snapshots, and apply state machine;
+- application/service layer: import, diff, reconcile, publish, apply, and
+  rollback orchestration;
+- presentation layer: Django admin flows first, then a controlled API surface;
+- infrastructure layer: OpenWISP config/template integration, background jobs,
+  and device communication hooks.
+
+This avoids pushing business rules into admin-only code and makes the workflow
+testable outside the UI.
+
+The recommended target architecture is:
+
+- baseline layer: reusable shared or organization-scoped baseline revisions;
+- device layer: preserved device-specific ``Passwall2Profile`` as the last
+  reviewable publication unit;
+- rollout layer: fan-out service that creates or updates device drafts and
+  records which devices are blocked, staged, or promoted;
+- UI layer: progressive Passwall-oriented forms and review UX backed by an
+  explicit support matrix.
+
+What should not be done:
+
+- do not add a global publisher that bypasses device drafts, diffs, and staged
+  review;
+- do not promise full Passwall2 parity before the support matrix proves it;
+- do not use bulk rollout as justification to weaken singleton blocking,
+  imported raw preservation, or deactivation safeguards.
+
+Phased Delivery Plan
+--------------------
+
+Phase 0 - Documentation sync
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Milestone: ``M0``
+
+Goals:
+
+- remove placeholder wording that contradicts the current codebase;
+- document implemented behavior, current limitations, and planned next work;
+- keep the incident record historically accurate while marking repository
+  follow-up status carefully.
+
+Deliverables:
+
+- synced developer and local setup docs;
+- this implementation plan linked into the docs tree.
+
+Phase 1 - Capability inventory, UI strategy, and domain hardening
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Milestone: ``M1``
+
+Goals:
+
+- define the Passwall2 support matrix by section, option, and workflow;
+- decide which Passwall2 surfaces get progressive native-like modeling first and
+  which stay raw-fallback for now;
+- identify which imported sections become first-class models versus preserved
+  raw UCI;
+- move scattered safety rules into a clearer domain/service contract.
+
+Deliverables:
+
+- support matrix document and test-backed acceptance rules;
+- UI progression document describing what qualifies as supported,
+  partially-supported, preserved-raw, or blocked;
+- explicit invariants for singleton sections, imported snapshots, and managed
+  versus preserved content;
+- cleanup plan for naming, state handling, and error taxonomy.
+
+Phase 2 - Shared baseline architecture and device materialization
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Milestone: ``M2``
+
+Goals:
+
+- add a reusable baseline concept without replacing the device profile as the
+  final publication boundary;
+- define baseline scope and targeting rules for shared, organization, or cohort
+  use cases;
+- ensure baseline rollout produces per-device drafts instead of direct live
+  writes.
+
+Deliverables:
+
+- architecture and persistence design for baseline revisions and device
+  materialization;
+- precedence rules for baseline defaults, group or cohort adjustments, device
+  overrides, and preserved raw content;
+- test-backed rules preventing baseline rollout from bypassing existing device
+  safeguards.
+
+Phase 3 - Device-driven sync and import
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Milestone: ``M3``
+
+Goals:
+
+- replace manual paste-based import as the primary workflow;
+- allow OpenWISP to fetch current Passwall2 state from enrolled devices using a
+  controlled, auditable path;
+- persist import snapshots and metadata needed for later reconciliation.
+
+Deliverables:
+
+- service workflow for device-driven import;
+- import snapshot model or equivalent persistence for source state and timing;
+- validation around unsupported devices, missing files, and partial imports.
+
+Phase 4 - Conflict resolution workflow
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Milestone: ``M4``
+
+Goals:
+
+- make takeover conflicts explicit instead of leaving them as raw warnings;
+- distinguish safe auto-preservation from operator decisions that require
+  review;
+- provide a repeatable path to merge duplicate singleton sections and other
+  incompatible state.
+
+Deliverables:
+
+- conflict classification model;
+- operator workflow for review, merge, keep-as-raw, or block publication;
+- docs and tests for conflict scenarios observed in real Passwall2 configs.
+
+Phase 5 - Shared service layer and controlled API surface
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Milestone: ``M5``
+
+Goals:
+
+- isolate import/reconcile/publish logic in reusable services;
+- keep admin forms thin and avoid duplicating orchestration rules;
+- expose only the minimum stable API surface needed by future clients or jobs.
+
+Deliverables:
+
+- service interfaces for import, reconciliation, rendering, publish decisions,
+  and status reporting;
+- controlled API endpoints or internal actions aligned with those services;
+- permission, audit, and error-handling rules for external invocation.
+
+Phase 6 - Apply, stage, live, and rollback orchestration
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Milestone: ``M6``
+
+Goals:
+
+- turn staging/live publication into an explicit operational state machine;
+- support apply verification, rollback preparation, and recovery paths;
+- make router impact visible before a live takeover happens;
+- support safe cohort rollout for baseline revisions without weakening the
+  device-level publish gate.
+
+Deliverables:
+
+- apply job model and status reporting;
+- rollout job model for cohort fan-out, halt, resume, and per-device results;
+- rollback snapshot strategy and operator workflow;
+- safer coordination between OpenWISP config state, Passwall2 staging files,
+  and live replacement.
+
+Phase 7 - Validation, rollout, and operational readiness
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Milestone: ``M7``
+
+Goals:
+
+- validate the workflow end to end against representative router states;
+- prove incident-related regressions stay closed;
+- document rollout constraints, support boundaries, and recovery procedures.
+
+Deliverables:
+
+- unit, integration, and E2E coverage for the supported workflow;
+- router scenario matrix, including takeover, deactivation, delete, and
+  recovery cases;
+- operational documentation for rollout, rollback, monitoring, support, and
+  canary-first rollout practice.
+
+Milestones Overview
+-------------------
+
+``M0``
+    Documentation matches the current baseline.
+
+``M1``
+    Support matrix and domain rules are explicit and test-backed.
+
+``M2``
+    Shared baseline architecture exists but still materializes into device
+    drafts.
+
+``M3``
+    Device-driven import exists and stores authoritative snapshots.
+
+``M4``
+    Conflicts are classified and resolved through a defined operator workflow.
+
+``M5``
+    Shared services and controlled APIs replace admin-only orchestration.
+
+``M6``
+    Apply/stage/live/rollback is an explicit, auditable workflow.
+
+``M7``
+    Validation, rollout, and operational readiness are complete.
+
+Dependencies and Risks
+----------------------
+
+Key dependencies:
+
+- OpenWISP extension points for config generation, device state, and job
+  execution;
+- a reliable and supportable way to read current router Passwall2 state;
+- a clear mapping between OpenWISP reuse primitives and the planned Passwall2
+  baseline concept;
+- representative Passwall2 configuration samples from real devices;
+- operator feedback on acceptable takeover, staging, and rollback behavior.
+
+Key risks:
+
+- Passwall2 UCI diversity may exceed the current modeled structure;
+- a baseline layer could accidentally recreate the original incident if it is
+  allowed to bypass device-level review;
+- incomplete conflict handling could recreate unsafe takeover behavior;
+- mixing admin-only logic with business rules could make API work brittle;
+- insufficient rollback semantics could undermine trust even if staging exists;
+- lack of E2E validation could leave real router edge cases undiscovered.
+
+Recommended order of execution:
+
+1. finish documentation sync and support inventory first;
+2. define the domain and UI support matrix before broadening automation;
+3. design the shared baseline to materialize into device drafts before adding
+   broad rollout mechanics;
+4. add device-driven import before live orchestration;
+5. require conflict workflow before exposing broader API or rollout.
+
+Definition of Done for the roadmap
+----------------------------------
+
+The roadmap should be considered complete only when:
+
+- the documented support matrix matches real behavior;
+- the baseline rollout path still preserves per-device reviewable state;
+- takeover from an existing router config is explicit, reviewable, and tested;
+- staged and live operations have rollback-aware orchestration;
+- the incident regression paths are covered by automated validation;
+- operator documentation is sufficient to run the workflow without hidden
+  tribal knowledge.

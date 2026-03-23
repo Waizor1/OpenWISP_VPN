@@ -1,0 +1,17 @@
+{
+  "version": "1.0",
+  "last_updated": "2026-03-22T00:00:00Z",
+  "libraries": {
+    "openwisp": {
+      "files": [
+        {
+          "filename": "planning-alt-management-channel.md",
+          "topic": "alternative management channel planning",
+          "tech_stack": "OpenWISP + OpenWrt",
+          "fetched": "2026-03-22T00:00:00Z",
+          "source": "OpenWISP docs + upstream sources"
+        }
+      ]
+    }
+  }
+}
