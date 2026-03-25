@@ -151,20 +151,21 @@ Section-by-section support matrix
       ``test_import_adopts_existing_uci_and_preserves_raw_sections``.
 
 ``global_forwarding`` managed singleton
-    Status: ``supported`` for the currently modeled singleton fields
+    Status: ``partial`` for the current narrowed managed scope
 
     Current modeled fields:
 
-    - ``prefer_nft``, ``tcp_proxy_way``, and ``ipv6_tproxy``.
+    - ``accept_icmp``.
 
     Expectations:
 
     - the first imported ``global_forwarding`` section is mapped into structured
-      profile state;
-    - the structured singleton renders into the managed config and participates
-      in the current per-device publish path;
-    - fixed renderer defaults such as redir-port ranges and ``accept_icmp`` are
-      current implementation defaults, not a separate parity claim.
+      profile state for ``accept_icmp`` only;
+    - the structured singleton renders that managed field into the current
+      per-device publish path;
+    - non-scoped ``global_forwarding`` defaults and fixed renderer defaults such
+      as redir-port ranges remain current implementation defaults or preserved
+      raw fallback, not a broader structured support claim.
 
     Evidence:
 
@@ -253,13 +254,14 @@ Section-by-section support matrix
 
     Current modeled fields:
 
-    - ``auto_detection_time`` and ``show_node_info``.
+    - ``auto_detection_time``, ``show_node_info``, and
+      ``packet_steering``.
 
     Expectations:
 
-    - the managed profile now renders those two options through a structured,
+    - the managed profile now renders those three options through a structured,
       per-device admin workflow;
-    - import maps only those two options into structured profile state;
+    - import maps only those three options into structured profile state;
     - all remaining ``global_other`` keys stay in explicit preserved-raw
       fallback behavior and are not upgraded into a broader parity claim.
 
@@ -288,6 +290,26 @@ Static default sections rendered when ``raw_sections`` is empty
       preserved raw content is absent;
     - they are rendered into the current config output, but they are not yet a
       first-class import/edit/diff support surface in the structured model.
+
+Current narrowed M4 closeout interpretation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- ``M4`` is effectively complete only for the current narrowed per-device slice:
+  ``global_other.auto_detection_time``,
+  ``global_other.show_node_info``,
+  ``global_other.packet_steering``, and
+  ``global_forwarding.accept_icmp``;
+- all other ``global_other`` keys remain out of scope for this closeout and must
+  stay explicit preserved-raw fallback rather than broadened structured support;
+- non-scoped ``global_forwarding`` defaults remain out of scope for this
+  closeout and must stay fixed-default or preserved-raw behavior rather than new
+  managed coverage;
+- static default sections remain implementation defaults only and are not part of
+  this ``M4`` closure claim;
+- this interpretation does not widen the publication boundary beyond
+  ``Passwall2Profile`` -> ``get_passwall2_context()`` -> managed template;
+- baseline/materialization, fleet behavior, rollout/apply/rollback, and API
+  widening remain blocked.
 
     Evidence:
 
@@ -475,6 +497,62 @@ Import safety depth, conflict breadth, and raw precedence
 ``baseline or shared profile materialized across many devices``
     Status: ``blocked``
 
+``append-only per-device staged/live request records``
+    Status: ``partial``
+
+    Expectations:
+
+    - request creation may record a single device's staged/live intent as an
+      append-only per-device record only;
+    - the record stores only accepted/blocked outcome plus the current device-
+      level gate snapshot at creation time;
+    - request creation must not auto-transition ``management_mode``, publish
+      staged/live state, or execute router actions;
+    - this is not evidence of fleet/cohort rollout jobs, an apply worker, or
+      live router execution.
+
+    Evidence:
+
+    - code: ``models.py`` ``Passwall2ProfileRequest`` and ``services.py``
+      ``create_passwall2_profile_request()``;
+    - tests: ``test_create_profile_request_records_accepted_staged_intent_without_transition``,
+      ``test_create_profile_request_records_blocked_live_intent_without_bypass``,
+      ``test_create_profile_request_records_blocked_unresolved_import_conflicts``,
+      and ``test_profile_request_records_are_append_only``.
+
+``per-device staged apply jobs with status reporting``
+    Status: ``partial``
+
+    Expectations:
+
+    - the current apply slice may create per-device staged apply jobs only;
+    - job state is limited to status reporting for that staged-only path;
+    - this must not be read as live router execution, a live publication worker,
+      or rollback execution support.
+
+``minimal explicit-list rollout jobs``
+    Status: ``partial``
+
+    Expectations:
+
+    - the current rollout slice may create rollout jobs only for an explicit
+      caller-supplied list of devices/profiles;
+    - current rollout state includes halt/resume controls and per-device
+      results;
+    - this must not be read as cohort discovery, fleet rollout support, live
+      router execution, rollback execution, or router-facing rollout APIs.
+
+``append-only per-device recovery / rollback-preparation records``
+    Status: ``partial``
+
+    Expectations:
+
+    - the current narrow slice may record per-device recovery /
+      rollback-preparation history only for successful staged apply attempts;
+    - these records are append-only and device-level only;
+    - this must not be read as rollback execution support or a broader recovery
+      orchestration workflow.
+
 ``fleet or cohort rollout jobs``
     Status: ``blocked``
 
@@ -517,10 +595,76 @@ Publication invariants
   ``Passwall2Profile``.
 - No feature may publish shared Passwall2 intent directly to many routers
   without first materializing device-level state.
+- Any future shared baseline or baseline revision may materialize only into
+  per-device drafts and may not publish directly to staged or live router
+  targets.
 - ``management_mode`` remains the publication gate. Draft must stay non-live,
   staged must stay non-live, and live must stay explicit.
 - Any future baseline, API, or rollout path must preserve staged-vs-live
   separation instead of bypassing it.
+
+Current narrow runtime baseline contract
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- ``M5`` now has a minimal runtime slice for the current narrow managed subset
+  only: ``global_other.auto_detection_time``,
+  ``global_other.show_node_info``, ``global_other.packet_steering``, and
+  ``global_forwarding.accept_icmp``;
+- runtime baseline behavior currently means only a single baseline revision that
+  materializes into an explicit caller-supplied list of per-device drafts
+  through the existing ``Passwall2Profile`` boundary;
+- the current narrow runtime slice now also includes fail-closed scope metadata
+  for explicit-list targeting only: baseline revisions may be shared/global or
+  organization-scoped, narrow baseline revisions may optionally pin a
+  ``DeviceGroup`` allow-list on that explicit-list path, and out-of-scope or
+  out-of-group targets must return blocked per-device results with no writes;
+- current runtime evidence includes per-profile in-memory results for
+  materialized versus blocked targets on that draft-only path;
+- append-only per-device audit/provenance now exists for baseline draft
+  materialization attempts on both the single-profile path and the explicit-list
+  batch path, and current audit status remains limited to ``blocked`` and
+  ``materialized``;
+- current repo evidence must not be read as broad baseline fan-out, baseline
+  admin flow, rollout/apply/rollback readiness, or router-facing API support;
+- future baseline broadening must continue to update this contract, companion
+  docs, and regression tests together.
+
+Current minimal M6 orchestration contract
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- ``M6`` is effectively complete for the current narrowed scope only as a
+  staged-only, device-level slice;
+- append-only per-device request records now exist for staged/live intents;
+- request creation records only accepted/blocked outcomes and device-level gate
+  snapshots at creation time;
+- minimal per-device staged apply jobs with status reporting now also exist;
+- minimal explicit-list rollout jobs now also exist with halt/resume and per-
+  device results;
+- append-only per-device recovery / rollback-preparation records now also exist
+  for successful staged apply attempts only;
+- request creation does not auto-transition ``management_mode``, does not
+  publish staged/live state, and does not execute router actions;
+- current repo evidence must not be read as cohort discovery, a live router
+  execution/publication worker, rollback execution, router-facing rollout APIs,
+  or stronger rollback/history semantics.
+
+Baseline precedence and forbidden-data invariants
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Any future baseline precedence must remain explicit:
+
+  1. baseline defaults;
+  2. cohort or group-scoped adjustments;
+  3. device-specific overrides;
+  4. device-local preserved raw content only as local fallback or review input.
+- Imported secrets or other sensitive imported values must never be embedded in
+  a shared baseline revision.
+- Raw imported UCI must never be embedded in a shared baseline revision.
+- Unresolved conflicts must never be embedded in a shared baseline revision.
+- Device-local preserved raw content must never be embedded in a shared
+  baseline revision.
+- Any future baseline materialization must fail closed for affected devices when
+  forbidden data or unresolved conflicts would otherwise cross into shared state.
 
 Import and reconcile invariants
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -692,6 +836,26 @@ Must deliver next:
 - conflict and secret-handling rules that prevent unsafe reuse of imported
   device state.
 
+Current repo posture:
+
+- minimal narrow runtime slice only;
+- a narrow runtime-safe readiness gate now exists on the current device-bound
+  profile path and fails closed for future shared-baseline eligibility when the
+  latest snapshot is sensitive or conflicted, only legacy
+  ``last_imported_uci`` review fallback remains without snapshot evidence,
+  preserved raw content exists, duplicate/raw-vs-managed ambiguity remains, or
+  current rendering still depends on device-local imported/raw state;
+- a minimal ``Passwall2BaselineRevision`` runtime concept now exists only for
+  the current four-field managed subset and only for explicit caller-supplied-
+  list draft-only materialization;
+- current repo evidence for that slice also includes per-profile in-memory
+  materialized-versus-blocked results plus append-only per-device audit/
+  provenance for draft materialization attempts, plus optional ``DeviceGroup``
+  allow-list targeting on the same explicit-list path, but not cohort discovery
+  or stored rollout jobs;
+- Phase 6 remains blocked until runtime baseline materialization exists and is
+  proven safe by code and tests.
+
 Primary touchpoints:
 
 - ``plugins/python/openwisp_vpn_plugin/context.py``;
@@ -703,6 +867,9 @@ Primary touchpoints:
 Stop conditions:
 
 - do not publish baseline output directly to routers;
+- do not publish baseline output directly to staged or live router targets;
+- do not allow imported secrets, raw imported UCI, unresolved conflicts, or
+  device-local preserved raw content to become shared baseline state;
 - do not start rollout, apply, rollback, or API work before device-draft
   materialization is proven safe.
 
@@ -714,6 +881,16 @@ Must deliver next:
 - auditable rollout/apply job models and status reporting;
 - halt, resume, canary, and per-device failure handling;
 - explicit rollback/history strategy rather than best-effort operator memory.
+
+Current repo posture:
+
+- effectively complete for the current narrowed scope only as a staged-only,
+  device-level slice with append-only
+  per-device staged/live request recording, per-device staged apply job status
+  reporting, minimal explicit-list rollout jobs with halt/resume and per-device
+  results, and append-only per-device rollback-preparation/history records for
+  successful staged apply attempts;
+- broader rollout/apply/rollback job orchestration remains blocked.
 
 Primary touchpoints:
 

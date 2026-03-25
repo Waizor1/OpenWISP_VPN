@@ -72,6 +72,11 @@ Why it matters:
 Current mitigation:
 
 - keep the support matrix explicit;
+- keep baseline precedence documented conservatively and do not treat the new
+  narrow runtime slice as broad baseline runtime evidence;
+- forbid imported secrets, raw imported UCI, unresolved conflicts, and
+  device-local preserved raw content from entering any future shared baseline
+  revision;
 - treat raw-section handling as a hotspot requiring extra review.
 
 R4 - Secret handling in imported state
@@ -96,6 +101,8 @@ Current mitigation:
   workflow;
 - stop duplicating raw imported UCI into profile-level fallback storage on new
   imports and narrow direct raw-snapshot history access inside admin;
+- forbid any future shared baseline from embedding imported secrets or raw
+  imported UCI;
 - block widened storage, sharing, or external APIs until retention and access
   rules are closed enough for broader use.
 
@@ -126,7 +133,9 @@ Severity: ``high``
 
 Risk:
 
-- the project still lacks a complete rollback/history model for broad rollout.
+- the project still lacks a complete rollback/history model for broad rollout,
+  even though narrow append-only rollback-preparation/history records now exist
+  for successful staged apply attempts.
 
 Why it matters:
 
@@ -135,7 +144,87 @@ Why it matters:
 Current mitigation:
 
 - keep rollout/apply/rollback work blocked until history becomes explicit;
-- document rollback posture conservatively as planned or partial, not complete.
+- document rollback posture conservatively as planned or partial, not complete;
+- do not treat rollback-preparation/history records as rollback execution.
+
+R7 - Premature baseline / rollout readiness claims
+--------------------------------------------------
+
+Severity: ``medium-high``
+
+Risk:
+
+- documentation or future sessions could describe the narrow ``M5`` or ``M6``
+  slices as if they already establish broad baseline, rollout, rollback, API,
+  or operational-readiness support.
+
+Why it matters:
+
+- this can erode the device-bound publication boundary and make ``M6`` or ``M7``
+  look closer than current repo evidence supports.
+
+Current mitigation:
+
+- keep ``M5`` documented as a minimal narrow runtime slice only, not broad
+  baseline support;
+- keep ``M6`` documented only as a narrow staged-only, explicit-list,
+  device-level slice, not as fleet rollout, live execution, rollback execution,
+  router-facing API, or operational-readiness support;
+- keep ``M7`` blocked until scenario coverage, runbooks, and broader validation
+  evidence exist;
+- require future wording to distinguish architecture contract from implemented
+  behavior.
+
+R8 - Status-document drift and contradictory gate posture
+---------------------------------------------------------
+
+Severity: ``medium-high``
+
+Risk:
+
+- workspace status docs or adjacent repo-intelligence notes can drift out of
+  sync with current repo evidence and with each other, making unsafe phase
+  transitions look approved.
+
+Why it matters:
+
+- contradictory wording can undermine fail-closed gate review even when the code
+  and tests remain conservative.
+
+Current mitigation:
+
+- treat ``docs/developer/passwall2-workspace/status/current-status.rst`` plus the
+  normative support contract as the primary current-phase posture;
+- update ``backlog.rst``, ``risk-register.rst``, and ``progress-log.rst`` in the
+  same session whenever gate posture changes;
+- fail closed on any future phase-gate review when status wording is missing or
+  contradictory.
+
+R9 - Validation-environment drift can hide the true product posture
+-------------------------------------------------------------------
+
+Severity: ``medium-high``
+
+Risk:
+
+- local validation may remain partially blocked by host/runtime environment
+  issues even when the narrowed plugin workflow itself is green.
+
+Why it matters:
+
+- future sessions could misread a green plugin suite as full operational proof,
+  or misread current QA / Selenium failures as product regressions when they may
+  still be environment/tooling blockers.
+
+Current mitigation:
+
+- record plugin-level evidence and stack-level blockers separately in the
+  workspace status docs;
+- keep ``M7`` blocked until repo-wide QA and full stack runtime evidence are
+  both green enough for stronger claims;
+- treat the current ``run-qa-checks`` repo-wide import/format drift and the
+  current ``tests/runtests.py`` Celery/Selenium failures as explicit handoff
+  items, not as resolved status.
 
 Monitoring rule
 ---------------

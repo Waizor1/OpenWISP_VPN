@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -24,6 +25,15 @@ from .models import (
 )
 from .services import import_passwall2_uci
 from .utils import redact_uci_text
+
+
+LATEST_IMPORT_CONFLICTS_CHANGED_ON_SAVE_CODE = "latest-import-conflicts-changed-on-save"
+LATEST_IMPORT_CONFLICTS_NO_LONGER_BLOCKING_ON_SAVE_CODE = (
+    "latest-import-conflicts-no-longer-blocking-on-save"
+)
+LATEST_IMPORT_CONFLICTS_PERMISSION_DENIED_ON_SAVE_CODE = (
+    "latest-import-conflicts-permission-denied-on-save"
+)
 
 
 class Passwall2NodeInline(admin.StackedInline):
@@ -120,14 +130,11 @@ class Passwall2ProfileAdmin(admin.ModelAdmin):
         "management_mode",
         "enabled",
         "main_node",
-        "prefer_nft",
         "modified",
     )
     list_filter = (
         "management_mode",
         "enabled",
-        "prefer_nft",
-        "tcp_proxy_way",
         "remote_dns_protocol",
     )
     search_fields = ("device__name", "device__mac_address", "notes")
@@ -153,9 +160,8 @@ class Passwall2ProfileAdmin(admin.ModelAdmin):
         "loglevel",
         "auto_detection_time",
         "show_node_info",
-        "tcp_proxy_way",
-        "ipv6_tproxy",
-        "prefer_nft",
+        "packet_steering",
+        "accept_icmp",
         "notes",
         "publish_target",
         "import_link",
@@ -351,19 +357,99 @@ class Passwall2ProfileAdmin(admin.ModelAdmin):
 
     imported_config_notices.short_description = _("Import notices")
 
-    def save_model(self, request, obj, form, change):
-        super().save_model(request, obj, form, change)
-        acknowledgement = getattr(form, "pending_import_conflict_acknowledgement", None)
-        if not acknowledgement:
-            return
-        snapshot = obj.latest_import_snapshot
-        if snapshot is None or not snapshot.blocks_staged_or_live_management:
-            return
-        snapshot.acknowledge_conflicts(
-            actor=acknowledgement["actor"],
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        try:
+            return super().changeform_view(
+                request,
+                object_id=object_id,
+                form_url=form_url,
+                extra_context=extra_context,
+            )
+        except ValidationError as error:
+            response = self._handle_acknowledgement_save_validation_error(
+                request,
+                error,
+            )
+            if response is not None:
+                return response
+            raise
+
+    def _handle_acknowledgement_save_validation_error(self, request, error):
+        acknowledgement_codes = {
+            LATEST_IMPORT_CONFLICTS_CHANGED_ON_SAVE_CODE,
+            LATEST_IMPORT_CONFLICTS_NO_LONGER_BLOCKING_ON_SAVE_CODE,
+            LATEST_IMPORT_CONFLICTS_PERMISSION_DENIED_ON_SAVE_CODE,
+        }
+        error_codes = {
+            getattr(item, "code", None) for item in getattr(error, "error_list", [])
+        }
+        if not error_codes.intersection(acknowledgement_codes):
+            return None
+        self.message_user(
+            request,
+            " ".join(error.messages),
+            level=messages.ERROR,
+        )
+        return HttpResponseRedirect(request.get_full_path())
+
+    def _acknowledge_latest_import_conflicts_before_save(self, obj, acknowledgement):
+        actor = acknowledgement["actor"]
+        if (
+            not actor
+            or not getattr(actor, "pk", None)
+            or not getattr(actor, "is_staff", False)
+        ):
+            raise ValidationError(
+                _(
+                    "A staff admin user is required to acknowledge the latest import conflicts."
+                ),
+                code=LATEST_IMPORT_CONFLICTS_PERMISSION_DENIED_ON_SAVE_CODE,
+            )
+        locked_profile = Passwall2Profile.objects.select_for_update().get(pk=obj.pk)
+        latest_snapshot = (
+            Passwall2ImportSnapshot.objects.select_for_update()
+            .filter(profile=locked_profile)
+            .order_by("-created", "-pk")
+            .first()
+        )
+        if latest_snapshot is None:
+            raise ValidationError(
+                _(
+                    "The latest import conflicts changed while saving. Reload the profile and review the latest snapshot before enabling staged or live management."
+                ),
+                code=LATEST_IMPORT_CONFLICTS_CHANGED_ON_SAVE_CODE,
+            )
+        if latest_snapshot.pk != acknowledgement["snapshot_id"]:
+            raise ValidationError(
+                _(
+                    "The latest import conflicts changed while saving. Reload the profile and review the latest snapshot before enabling staged or live management."
+                ),
+                code=LATEST_IMPORT_CONFLICTS_CHANGED_ON_SAVE_CODE,
+            )
+        if not latest_snapshot.blocks_staged_or_live_management:
+            raise ValidationError(
+                _(
+                    "The latest import conflicts no longer require acknowledgement. Reload the profile and review the current snapshot state."
+                ),
+                code=LATEST_IMPORT_CONFLICTS_NO_LONGER_BLOCKING_ON_SAVE_CODE,
+            )
+        latest_snapshot.acknowledge_conflicts(
+            actor=actor,
             reason=acknowledgement["reason"],
         )
-        obj._allow_acknowledged_import_conflicts = False
+        return latest_snapshot
+
+    def save_model(self, request, obj, form, change):
+        acknowledgement = getattr(form, "pending_import_conflict_acknowledgement", None)
+        with transaction.atomic():
+            if acknowledgement:
+                self._acknowledge_latest_import_conflicts_before_save(
+                    obj,
+                    acknowledgement,
+                )
+            super().save_model(request, obj, form, change)
+        if not acknowledgement:
+            return
         self.message_user(
             request,
             _("Latest import conflicts acknowledged for the current review workflow."),

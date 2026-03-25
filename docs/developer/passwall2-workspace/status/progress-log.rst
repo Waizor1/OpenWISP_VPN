@@ -3,6 +3,515 @@ Progress Log
 
 Use this log for dated session continuity notes.
 
+Historical-log note:
+
+- use ``docs/developer/passwall2-workspace/status/current-status.rst`` for the
+  present phase posture;
+- treat entries below as historical continuity notes that do not override the
+  latest current-status snapshot.
+
+2026-03-26 - Successor handoff bundle consolidated for the next developer/agent
+-------------------------------------------------------------------------------
+
+Context:
+
+- runtime-validation handoff notes already existed in the workspace, but there
+  was still no single durable entrypoint for a successor developer or AI agent;
+- generated agent/session artifacts were also easy to confuse with durable repo
+  guidance during takeover.
+
+What changed:
+
+- added ``docs/developer/passwall2-workspace/reference/handoff-summary.rst`` as a
+  one-screen successor handoff entrypoint;
+- updated the workspace landing page, session-start checklist, prompt library,
+  main developer docs, and ``AGENTS.md`` so the next session starts from the
+  same continuity bundle;
+- updated ``.gitignore`` so generated agent/session artifacts are less likely to
+  pollute future handoff commits.
+
+Validation:
+
+- docs/handoff-only slice; no additional runtime or product validation was run in
+  this slice.
+
+Posture after this slice:
+
+- the repo now has a durable handoff bundle for the next developer/agent;
+- runtime and roadmap posture are unchanged from the earlier 2026-03-26
+  runtime-validation entry immediately below.
+
+2026-03-26 - Runtime-validation handoff recorded with green plugin suite and blocked QA/E2E
+--------------------------------------------------------------------------------------------
+
+Context:
+
+- Docker access became available again, so the next safe task was to convert the
+  earlier static-only hardening work into real runtime evidence without widening
+  claims beyond what the environment could actually prove;
+- the immediate goal was conservative validation and handoff quality, not M7
+  promotion.
+
+What changed:
+
+- runtime validation now records successful Docker stack bring-up and a green
+  ``docker compose exec dashboard python manage.py check`` run;
+- the previously failing plugin test suite was repaired and revalidated;
+- the narrowed workflow now has a green full
+  ``docker compose exec dashboard python manage.py test
+  openwisp_vpn_plugin`` suite run with ``177 tests`` and ``5 skipped``;
+- the current handoff also now records an additional request-path regression test
+  proving that acknowledged latest import conflicts can pass the staged/live
+  service request path under the intended safeguards;
+- a mandatory focused code review of the recent fixes reported no blocking
+  correctness or safety issues, only a small coverage gap that was then closed
+  by the new regression test.
+
+Validation blockers still open after this slice:
+
+- ``run-qa-checks`` is still not green in this workspace because it currently
+  stops on repo-wide import/format drift rather than on a new blocker isolated to
+  the latest plugin changes;
+- ``python3 tests/runtests.py`` is still not green in this workspace because the
+  current environment fails both the Celery-worker readiness precheck and the
+  Selenium/Chrome session creation path;
+- these blockers mean the current session improved runtime evidence materially,
+  but still did not establish green repo-wide QA or green full stack Selenium
+  evidence.
+
+Posture after this slice:
+
+- keep ``M5`` and ``M6`` described only in their current narrowed scopes;
+- do not treat the green plugin suite as equivalent to green repo-wide QA or
+  green operational validation;
+- the next safe continuation is environment restoration and validation follow-up,
+  not broader rollout/live/API claims.
+
+2026-03-24 - Phase-gate review aligned workspace posture to the current narrow M6 reality
+-------------------------------------------------------------------------------------------
+
+Context:
+
+- a phase-gate review confirmed that the repo now has real current-evidence for a
+  narrow ``M6`` slice, but still not enough evidence for ``M7`` operational
+  readiness;
+- workspace status wording had drifted: ``current-status.rst`` already described
+  the current narrow ``M6`` reality, while parts of ``backlog.rst`` and
+  ``risk-register.rst`` still described an older blocked posture.
+
+What changed:
+
+- workspace status docs were aligned so ``M2`` through ``M6`` current-scope
+  posture is described consistently;
+- ``backlog.rst`` now records ``P2`` and ``P3`` as effectively complete for the
+  current scope, ``P4`` as effectively complete for the current narrow draft-
+  only slice, ``P5`` as effectively complete for the current narrow staged-only
+  device-level slice, and ``P6`` as the next safe step;
+- ``risk-register.rst`` now distinguishes narrow current ``M5`` / ``M6`` repo
+  evidence from broader baseline, rollout, rollback, API, or ``M7`` readiness
+  claims, and it now records status-document drift as its own risk;
+- ``current-status.rst`` now states more explicitly that the green plugin suite
+  does not by itself establish ``M7`` readiness.
+
+Validation:
+
+- this was a docs-only alignment slice cross-checked against current repo code,
+  tests, and the authoritative Passwall2 docs;
+- no new runtime validation was run in this slice because no product/runtime code
+  changed.
+
+Posture after this slice:
+
+- ``M5`` and ``M6`` can be described only in their current narrowed scopes;
+- ``M7`` remains not ready pending scenario coverage, runbooks, and broader
+  validation evidence;
+- broad rollout/live/rollback/API claims remain blocked.
+
+2026-03-24 - M6 rollback-preparation/history evidence recorded conservatively
+---------------------------------------------------------------------------
+
+Context:
+
+- new repo evidence strengthened the current narrow ``M6`` slice without
+  widening it into rollback execution or broader rollout readiness;
+- wording still had to avoid implying live router execution, cohort discovery,
+  router-facing rollout APIs, or broader operational readiness.
+
+What changed:
+
+- workspace and companion docs now record append-only per-device recovery /
+  rollback-preparation records for successful staged apply attempts;
+- wording remains explicit that these records are history / preparation only and
+  do not mean rollback execution exists;
+- full containerized plugin-suite validation wording is updated to ``90 tests``
+  and ``5 skipped``.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  passed successfully as a full containerized plugin-suite run with ``90
+  tests`` and ``5 skipped``.
+
+Posture after this slice:
+
+- ``M6`` now includes minimal request, staged-apply, explicit-list rollout, and
+  rollback-preparation/history records only;
+- no live router execution worker, rollback execution, cohort discovery, or
+  router-facing rollout API support should be inferred.
+
+2026-03-24 - M6 widened conservatively to staged-only apply jobs and explicit-list rollout jobs
+------------------------------------------------------------------------------------------------
+
+Context:
+
+- new repo evidence widened the current ``M6`` slice, but only conservatively;
+- wording still had to avoid implying cohort discovery, live router execution,
+  live publication workers, rollback execution, or router-facing rollout APIs.
+
+What changed:
+
+- workspace and companion docs now record that append-only per-device
+  staged/live request records still exist for staged/live intents;
+- wording now records minimal per-device staged apply jobs with status
+  reporting;
+- wording now records minimal explicit-list rollout jobs with halt/resume and
+  per-device results;
+- wording now remains explicit that this slice is still staged-only,
+  explicit-list only, and device-level only.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  passed successfully as a full containerized plugin-suite run with ``90
+  tests`` and ``5 skipped``.
+
+Posture after this slice:
+
+- ``M6`` now includes minimal request, staged-apply, and explicit-list rollout
+  records/jobs only;
+- no cohort discovery, live/router execution, rollback execution, or router-
+  facing rollout API support should be inferred.
+
+2026-03-24 - M6 started only as minimal per-device staged/live request records
+-------------------------------------------------------------------------------
+
+Context:
+
+- new repo evidence showed the first narrow ``M6`` slice had started, but only
+  as device-level staged/live request recording;
+- wording still had to avoid implying fleet/cohort rollout jobs, apply workers,
+  live router execution, publish-state transitions, or stronger rollback
+  posture.
+
+What changed:
+
+- workspace and companion docs now record append-only per-device request
+  records for staged/live intents;
+- wording now states that request creation stores only accepted/blocked
+  outcomes and gate snapshots at creation time;
+- wording now states explicitly that request creation does not auto-transition
+  ``management_mode`` or publish state;
+- wording remains explicit that this is still single-profile only and not a
+  rollout/apply worker.
+
+Validation:
+
+- targeted request tests passed for accepted/blocked request recording without
+  bypassing current gates;
+- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  remained green.
+
+Posture after this slice:
+
+- ``M6`` has started only as a minimal device-level request/audit slice;
+- no fleet/cohort jobs, apply worker, live router execution, or stronger
+  rollback claim should be inferred.
+
+2026-03-24 - M5 explicit-list targeting narrowed further with optional device-group allow-list
+------------------------------------------------------------------------------------------------
+
+Context:
+
+- new repo evidence narrowed the existing ``M5`` explicit-list draft-only slice
+  further without widening it into rollout, publication, or ``M6`` work;
+- wording still had to avoid implying cohort discovery, stored rollout jobs,
+  staged/live publication, router publication, or automatic target discovery.
+
+What changed:
+
+- workspace and companion docs now record that narrow baseline revisions may
+  optionally pin a ``DeviceGroup`` allow-list constraint on the existing
+  explicit caller-supplied target path;
+- wording now remains explicit that caller-supplied targets are still required;
+- wording now states explicitly that out-of-group targets are blocked per
+  device with no writes;
+- wording remains explicit that no cohort discovery, rollout jobs,
+  staged/live publication, or router publication was added.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  passed successfully as a full containerized plugin-suite run.
+
+Posture after this slice:
+
+- ``M5`` remains only a narrowed explicit-list draft-only materialization slice;
+- ``M6`` remains blocked;
+- no broader rollout/apply/rollback or publication readiness should be inferred.
+
+2026-03-24 - M5 per-device draft materialization audit trail recorded conservatively
+------------------------------------------------------------------------------------
+
+Context:
+
+- new repo evidence strengthened provenance for the existing narrowed ``M5``
+  draft-only slice without widening its scope;
+- wording still had to avoid implying rollout/apply job readiness, cohort
+  discovery, staged/live publication, router publication, or ``M6`` openness.
+
+What changed:
+
+- workspace and companion docs now record append-only per-device audit/
+  provenance for baseline draft materialization attempts;
+- wording now states that both the single-profile path and the explicit-list
+  batch path write audit rows;
+- wording now states explicitly that the recorded statuses remain only
+  ``blocked`` and ``materialized`` in this narrowed scope;
+- wording remains explicit that no rollout/job/cohort/publication state was
+  added.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  passed successfully as a full containerized plugin-suite run.
+
+Posture after this slice:
+
+- ``M5`` has stronger per-device provenance inside the existing narrowed
+  draft-only scope only;
+- ``M6`` remains blocked;
+- no rollout/apply/rollback readiness or broader publication support should be
+  inferred.
+
+2026-03-24 - M5 narrowed runtime slice validated and posture tightened
+---------------------------------------------------------------------
+
+Context:
+
+- the current runtime ``M5`` slice had landed, and the next documentation task
+  was to record validation and keep the phase wording conservative;
+- the wording had to describe ``M5`` as effectively complete for the current
+  narrowed scope only without implying broad baseline, fan-out, rollback, or
+  API readiness.
+
+What changed:
+
+- workspace and roadmap wording now describe ``M5`` as effectively complete for
+  the current narrowed one-revision-to-one-device draft-only slice only;
+- wording now keeps ``M6`` explicitly blocked for broader rollout/apply/
+  rollback work;
+- stale architecture wording that still read as design-only or no-runtime for
+  ``M5`` was narrowed to match current repo evidence.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  passed successfully as a full containerized plugin-suite run.
+
+Posture after this slice:
+
+- ``M5`` can be described as effectively complete for the current narrowed scope
+  only;
+- ``M6`` remains blocked;
+- no broad baseline support, fan-out, rollback readiness, or API support should
+  be inferred.
+
+2026-03-24 - M5 draft-only slice broadened conservatively to explicit-list batch targets
+-----------------------------------------------------------------------------------------
+
+Context:
+
+- the new ``M5`` repo evidence broadened the earlier draft-only runtime slice,
+  but only conservatively;
+- wording still needed to avoid implying cohort discovery, rollout-job
+  persistence, staged/live publication, router publication, or broader
+  orchestration readiness.
+
+What changed:
+
+- workspace and companion docs now describe ``M5`` as one baseline revision that
+  can materialize into an explicit caller-supplied list of device-profile draft
+  targets only;
+- wording now records per-profile in-memory results for materialized versus
+  blocked targets;
+- wording now states explicitly that this path still does not provide cohort
+  discovery, stored rollout jobs, staged/live publication, or router
+  publication;
+- ``M6`` remains blocked and is not widened by this batch draft-only slice.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  passed successfully as a full containerized plugin-suite run.
+
+Posture after this slice:
+
+- ``M5`` should now be described only as effectively complete for the current
+  narrowed explicit-list batch draft-only slice;
+- no broad baseline fan-out, rollout/apply/rollback readiness, or API support
+  should be inferred;
+- ``M6`` remains blocked.
+
+2026-03-23 - Minimal M5 runtime draft materialization slice landed
+---------------------------------------------------------------
+
+Context:
+
+- readiness had improved enough to start the smallest reversible runtime ``M5``
+  slice without widening into rollout, apply/rollback, or API work;
+- the slice had to stay inside the plugin/customization layer and preserve the
+  device-bound publication boundary.
+
+What changed:
+
+- a narrow ``Passwall2BaselineRevision`` runtime concept now exists for only the
+  current four-field managed subset:
+  ``global_other.auto_detection_time``,
+  ``global_other.show_node_info``,
+  ``global_other.packet_steering``, and
+  ``global_forwarding.accept_icmp``;
+- one service entry point can now materialize one baseline revision into one
+  ``Passwall2Profile`` draft only;
+- shared-baseline eligibility is a hard precondition, and materialization forces
+  the target back to draft mode instead of publishing directly to staged, live,
+  or routers.
+
+Validation:
+
+- targeted plugin tests now cover one positive eligible draft-only case, one
+  ineligible blocked case, and one no-direct-publication case.
+- runtime evidence for this narrow slice also now includes the tracked plugin
+  activation fix via
+  ``customization/configuration/django/custom_django_settings.py``;
+- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  passed successfully.
+
+Posture after this slice:
+
+- this is still a minimal ``M5`` slice only, not broad baseline fan-out or
+  rollout readiness;
+- ``M6`` remains blocked.
+
+2026-03-23 - M5 first readiness prerequisite added as fail-closed gate
+---------------------------------------------------------------------
+
+Context:
+
+- runtime ``M5`` baseline materialization still had to remain blocked;
+- the safe first slice was a device-bound eligibility gate that answers whether
+  a ``Passwall2Profile`` is even clean enough for any future shared-baseline
+  reuse.
+
+What changed:
+
+- shared safety logic now evaluates future shared-baseline eligibility as a
+  fail-closed decision with structured reason codes;
+- the gate blocks reuse when the latest import snapshot is sensitive,
+  unresolved-conflicted, device-local preserved raw content exists,
+  duplicate/raw-vs-managed ambiguity remains, or current runtime still depends
+  on local imported/raw state;
+- the profile exposes that decision as a small runtime accessor without adding
+  any baseline model, materialization flow, or publish path.
+
+Validation:
+
+- targeted plugin tests now cover clean eligibility plus the main blocked cases.
+
+Posture after this slice:
+
+- only the readiness prerequisite exists; runtime ``M5`` behavior is still not
+  implemented;
+- future baseline work must still stop at the current device-bound boundary
+  until later gates close.
+
+2026-03-23 - Conservative M5 design-only baseline contract documented
+---------------------------------------------------------------------
+
+Context:
+
+- the requested ``M5`` work had to stay design-only because current repo
+  evidence still blocks runtime baseline implementation;
+- the goal was to make baseline revision constraints explicit without implying
+  that baseline runtime behavior already exists.
+
+What changed:
+
+- the main Passwall2 docs now state explicitly that ``M5`` remains design-only
+  for current repo posture;
+- any future baseline revision is now documented as a contract that may
+  materialize only into per-device drafts and may never publish directly to
+  staged/live routers;
+- precedence is now documented conservatively as baseline defaults -> cohort
+  adjustments -> device overrides -> device-local preserved raw content only as
+  local fallback/review input;
+- forbidden shared-baseline data is now explicit: imported secrets, raw imported
+  UCI, unresolved conflicts, and device-local preserved raw content must not
+  become shared baseline state;
+- ``M6`` remains explicitly blocked while ``M5`` lacks runtime implementation
+  and repo-backed validation.
+
+Validation:
+
+- edits were limited to conservative design/workspace docs and kept aligned with
+  the normative support contract.
+
+Posture after this slice:
+
+- ``M5`` should now be described as design-only contract work, not runtime
+  implementation;
+- ``M6`` should still be described as blocked;
+- no wording from this slice should be read as evidence that baseline models,
+  services, admin flows, or rollout behavior already exist.
+
+2026-03-23 - M4 narrowed four-field closeout documented conservatively
+---------------------------------------------------------------------
+
+Context:
+
+- the requested closeout was to mark ``M4`` effectively complete without
+  widening scope beyond the currently landed, support-matrix-backed per-device
+  slice;
+- the closure had to stay inside the existing device-bound publication boundary
+  and avoid implying that later phases had started.
+
+What changed:
+
+- workspace and roadmap docs now describe ``M4`` as effectively complete for the
+  current narrowed four-field scope only:
+  ``global_other.auto_detection_time``,
+  ``global_other.show_node_info``,
+  ``global_other.packet_steering``, and
+  ``global_forwarding.accept_icmp``;
+- wording now keeps all other ``global_other`` keys, non-scoped
+  ``global_forwarding`` defaults, static default sections,
+  baseline/materialization, fleet behavior, rollout/apply/rollback, and API
+  widening explicitly out of scope or blocked;
+- the support contract now states that this closeout does not change the
+  publication boundary beyond
+  ``Passwall2Profile`` -> ``get_passwall2_context()`` -> managed template.
+
+Validation:
+
+- wording was aligned to the M4 closeout bundle and kept consistent with the
+  support-matrix acceptance language already used in the repository docs.
+
+Posture after this slice:
+
+- ``M4`` should now be described as effectively complete for the current
+  narrowed scope only;
+- ``M5`` and later phases remain blocked, and no broader parity claim should be
+  inferred from this closure wording.
+
 2026-03-23 - M4 first narrow global_other slice documented conservatively
 --------------------------------------------------------------------------
 
@@ -18,8 +527,9 @@ Context:
 What changed:
 
 - the current per-device workflow now models
-  ``global_other.auto_detection_time`` and
-  ``global_other.show_node_info`` as a managed structured subset;
+  ``global_other.auto_detection_time``,
+  ``global_other.show_node_info``, and
+  ``global_other.packet_steering`` as a managed structured subset;
 - import and render behavior for that subset is now reflected in the docs as a
   narrow first ``M4`` slice only;
 - all other ``global_other`` keys remain explicitly documented as preserved-raw

@@ -24,15 +24,16 @@ General Startup Prompt
 
    Start by reading, in this order:
    1. docs/developer/passwall2-workspace/reference/session-start-checklist.rst
-   2. docs/developer/passwall2-workspace/reference/sources-and-authority.rst
-   3. docs/developer/passwall2-workspace/reference/upstream-boundary-and-safety.rst
-   4. docs/developer/passwall2-workspace/reference/session-prompts.rst
-   5. docs/developer/passwall2-workspace/status/current-status.rst
-   6. docs/developer/passwall2-workspace/status/backlog.rst
-   7. docs/developer/passwall2-workspace/status/risk-register.rst
-   8. docs/developer/passwall2-workspace/status/progress-log.rst
-   9. docs/developer/passwall2-support-matrix-and-invariants.rst
-   10. docs/developer/passwall2-openwisp-implementation-plan.rst
+   2. docs/developer/passwall2-workspace/reference/handoff-summary.rst
+   3. docs/developer/passwall2-workspace/reference/sources-and-authority.rst
+   4. docs/developer/passwall2-workspace/reference/upstream-boundary-and-safety.rst
+   5. docs/developer/passwall2-workspace/reference/session-prompts.rst
+   6. docs/developer/passwall2-workspace/status/current-status.rst
+   7. docs/developer/passwall2-workspace/status/backlog.rst
+   8. docs/developer/passwall2-workspace/status/risk-register.rst
+   9. docs/developer/passwall2-workspace/status/progress-log.rst
+   10. docs/developer/passwall2-support-matrix-and-invariants.rst
+   11. docs/developer/passwall2-openwisp-implementation-plan.rst
 
    Then restate the current safe posture before doing any work:
    - upstream base is docker-openwisp 24.11.2;
@@ -246,16 +247,30 @@ Phase 5 Prompt - Baseline Materialization into Device Drafts
    - baseline defaults, cohort adjustments, device overrides, and preserved raw
      content must have explicit precedence rules.
 
-   Focus on:
-   - baseline revision architecture;
-   - device-draft materialization rules;
-   - scope/targeting rules for shared or organization use;
-   - tests preventing baseline work from bypassing existing device safeguards.
+    Focus on:
+    - baseline revision architecture;
+    - device-draft materialization rules;
+    - scope/targeting rules for shared or organization use;
+    - tests preventing baseline work from bypassing existing device safeguards.
 
-   Explicitly avoid:
-   - direct multi-device live writes;
-   - rollout/apply job orchestration;
-   - router-facing rollout APIs.
+    Design-only contract for blocked repo posture:
+    - if earlier gates are not closed enough for runtime work, stop and keep the
+      session design-only;
+    - add explicit precedence rules:
+      baseline defaults -> cohort adjustments -> device overrides ->
+      device-local preserved raw content only as local fallback/review input;
+    - forbid imported secrets, raw imported UCI, unresolved conflicts, and
+      device-local preserved raw content from any future shared baseline
+      revision;
+    - any future baseline may materialize only into device drafts and may never
+      publish directly to staged/live routers;
+    - keep Phase 6 blocked while M5 lacks runtime implementation proven by repo
+      evidence.
+
+    Explicitly avoid:
+    - direct multi-device live writes;
+    - rollout/apply job orchestration;
+    - router-facing rollout APIs.
 
    Return:
    - baseline-to-device design or implementation progress;
@@ -310,6 +325,7 @@ Phase-Gate Review Prompt
    - docs/developer/passwall2-support-matrix-and-invariants.rst;
    - docs/developer/passwall2-openwisp-architecture.rst;
    - docs/developer/passwall2-openwisp-implementation-plan.rst;
+   - docs/developer/passwall2-workspace/reference/handoff-summary.rst;
    - docs/developer/passwall2-workspace/status/current-status.rst;
    - docs/developer/passwall2-workspace/status/backlog.rst;
    - docs/developer/passwall2-workspace/status/risk-register.rst;

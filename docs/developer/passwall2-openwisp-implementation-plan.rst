@@ -191,14 +191,16 @@ Deliverables:
 
 Current repo posture:
 
-- M3 is effectively closed for the current narrowed device-bound scope: append-
-  only import snapshots, conservative managed-child reconcile, explicit latest-
-  snapshot conflict acknowledgement, shared staged/live gating, and redacted
-  review surfaces are now in place;
+- M2 is effectively in place for the current device-bound workflow: shared
+  seams now centralize management-mode transitions, publication requirements,
+  import/conflict notices, config-refresh eligibility, and
+  template/lifecycle binding decisions;
+- M3 then added append-only import snapshots, conservative managed-child
+  reconcile, explicit latest-snapshot conflict acknowledgement, shared
+  staged/live gating, and redacted review surfaces for the current narrowed
+  scope;
 - broader conflict workflows, retention policy, and future-phase semantics are
-  still intentionally out of scope for this closure slice;
-- Phase 4 and Phase 5 remain blocked until later work deliberately broadens the
-  contract beyond this conservative boundary.
+  still intentionally out of scope for this conservative posture.
 
 Phase 3 - Import snapshot/history and non-destructive reconcile
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -227,14 +229,20 @@ Milestone: ``M4``
 
 Current repo posture:
 
-- ``M4`` has started with a narrow first managed ``global_other`` slice only;
+- ``M4`` is effectively complete for the current narrowed managed slice only;
 - the current structured subset is limited to
-  ``global_other.auto_detection_time`` and
-  ``global_other.show_node_info`` on the existing per-device workflow;
-- all other ``global_other`` keys remain explicit preserved-raw fallback rather
-  than a broader structured support claim;
+  ``global_forwarding.accept_icmp``,
+  ``global_other.auto_detection_time``,
+  ``global_other.show_node_info``, and
+  ``global_other.packet_steering`` on the existing per-device workflow;
+- all other ``global_other`` keys and other ``global_forwarding`` defaults
+  remain explicit preserved-raw fallback or fixed managed defaults rather than
+  a broader structured support claim;
+- static default sections remain implementation defaults rather than part of the
+  ``M4`` support claim;
 - the device-bound publication boundary remains unchanged, and this slice does
-  not start baseline, fleet/cohort rollout, or API widening.
+  not start baseline materialization, fleet/cohort behavior, rollout/apply/
+  rollback, or API widening.
 
 Goals:
 
@@ -253,6 +261,38 @@ Phase 5 - Baseline materialization into device drafts
 
 Milestone: ``M5``
 
+Current repo posture:
+
+- ``M5`` is effectively complete for the current narrowed scope only: a minimal
+  runtime slice now exists for the current narrow managed subset only:
+  ``global_other.auto_detection_time``, ``global_other.show_node_info``,
+  ``global_other.packet_steering``, and
+  ``global_forwarding.accept_icmp`` can be stored on a
+  ``Passwall2BaselineRevision`` and materialized into an explicit caller-
+  supplied list of per-device drafts only;
+- baseline revisions now carry fail-closed explicit-list targeting metadata for
+  either shared/global use or organization-scoped use, and narrow baseline
+  revisions may now optionally pin a ``DeviceGroup`` allow-list constraint on
+  that explicit-list path;
+- out-of-group or otherwise out-of-scope targets are blocked per device without
+  writing draft changes, and caller-supplied targets still remain required;
+- shared-baseline eligibility is a hard precondition, and materialization forces
+  each target back to draft mode instead of publishing directly to staged,
+  live, or routers;
+- current runtime evidence also includes per-profile in-memory results for
+  materialized versus blocked targets on that explicit-list batch path;
+- append-only per-device audit/provenance now exists for baseline draft
+  materialization attempts on both the single-profile path and the explicit-list
+  batch path, and current recorded statuses remain only ``blocked`` and
+  ``materialized``;
+- this path still does not provide cohort discovery, stored rollout jobs,
+  staged/live publication, or router publication;
+- current runtime evidence includes a successful full
+  ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
+  run for this narrowed slice;
+- this phase is still not ready for Phase 6 execution, broad fan-out, rollout,
+  apply/rollback orchestration, or API widening.
+
 Goals:
 
 - add a reusable baseline concept without replacing the device profile as the
@@ -268,13 +308,53 @@ Deliverables:
   materialization;
 - precedence rules for baseline defaults, group or cohort adjustments, device
   overrides, and preserved raw content;
+- explicit forbidden-data rules for any future shared baseline revision: no
+  imported secrets, no raw imported UCI, no unresolved conflicts, and no
+  device-local preserved raw content embedded as shared baseline payload;
 - test-backed rules preventing baseline materialization from bypassing existing
   device safeguards.
+
+Mandatory design-only contract:
+
+- any future baseline revision may materialize only into per-device drafts;
+- no future baseline revision may publish directly to staged or live router
+  targets;
+- any affected device with unresolved conflicts must remain blocked at draft
+  review rather than being force-published through shared baseline logic;
+- precedence must remain explicit and conservative:
+
+  1. baseline defaults;
+  2. cohort or group-scoped adjustments;
+  3. device-specific overrides;
+  4. device-local preserved raw content only as local fallback or review input,
+     never as shared baseline state.
 
 Phase 6 - Rollout, apply, live, and rollback orchestration
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Milestone: ``M6``
+
+Current repo posture:
+
+- effectively complete for the current narrowed scope only as a staged-only,
+  device-level slice: append-only per-
+  device request records now exist for staged/live intents, with request
+  creation storing only accepted/blocked outcomes plus device-level gate
+  snapshots at creation time;
+- minimal per-device staged apply jobs with status reporting now also exist;
+- minimal explicit-list rollout jobs now also exist with halt/resume and per-
+  device results;
+- append-only per-device recovery / rollback-preparation records now also exist
+  for successful staged apply attempts, but only as rollback-preparation /
+  history evidence;
+- request creation does not auto-transition ``management_mode``, does not
+  publish staged/live state, and does not execute router actions;
+- this remains staged-only, explicit-list only, and device-level only and does
+  not provide cohort discovery, a live router execution/publication worker,
+  rollback execution, or router-facing rollout APIs;
+- broader ``M6`` rollout/apply/rollback work must stay blocked while repo
+  evidence still lacks cohort discovery, live/router execution workers,
+  rollback execution, and broader orchestration proven safe by code and tests.
 
 Goals:
 
@@ -335,17 +415,32 @@ Milestones Overview
     narrowed scope.
 
 ``M4``
-    Per-device native-like UI expands safely within the same boundary. The
-    current first slice is limited to the managed ``global_other`` subset for
-    ``auto_detection_time`` and ``show_node_info`` while all other
-    ``global_other`` keys remain preserved-raw fallback.
+    Per-device native-like UI is effectively complete for the current narrowed
+    four-field scope only: ``global_forwarding.accept_icmp``,
+    ``global_other.auto_detection_time``,
+    ``global_other.show_node_info``, and
+    ``global_other.packet_steering``. All other ``global_other`` keys,
+    non-scoped ``global_forwarding`` defaults, static default sections,
+    baseline/materialization, fleet behavior, rollout/apply/rollback, and API
+    widening remain out of scope or blocked.
 
 ``M5``
-    Shared baseline architecture exists but still materializes into device
-    drafts.
+    Effectively complete for the current narrowed scope only: a minimal narrow
+    runtime baseline slice exists for explicit-list batch draft-only
+    materialization only, now with optional ``DeviceGroup`` allow-list
+    targeting on that explicit-list path and append-only per-device audit/
+    provenance for draft materialization attempts. Broader baseline behavior
+    remains blocked, and any future implementation must continue to materialize
+    only into device drafts.
 
 ``M6``
-    Apply/stage/live/rollback is an explicit, auditable workflow.
+    Effectively complete for the current narrowed scope only as a staged-only,
+    device-level slice: append-only per-device staged/live request recording
+    exists, plus minimal per-device staged apply jobs with status reporting and
+    minimal explicit-list rollout jobs with halt/resume and per-device results,
+    plus append-only per-device recovery / rollback-preparation records for
+    successful staged apply attempts only.
+    Broader live/rollback/router-facing workflow remains blocked.
 
 ``M7``
     Validation, rollout, and operational readiness are complete.
@@ -368,6 +463,9 @@ Key risks:
 - Passwall2 UCI diversity may exceed the current modeled structure;
 - a baseline layer could accidentally recreate the original incident if it is
   allowed to bypass device-level review;
+- a future shared baseline could become unsafe if imported secrets, raw imported
+  UCI, unresolved conflicts, or device-local preserved raw content are allowed
+  to leak into shared revision state;
 - incomplete conflict handling could recreate unsafe takeover behavior;
 - split safety rules could make API or automation work unsafe even when admin
   flows look correct;
@@ -397,6 +495,8 @@ Mandatory stop conditions:
   structured child state without snapshot/history;
 - rollout/apply/rollback must not start before baseline-to-device drafts are
   safe, auditable, and conflict-aware.
+- Phase 6 must not start while M5 remains only a minimal narrow runtime slice or
+  while broader baseline runtime behavior still lacks repo-backed evidence.
 
 Definition of Done for the roadmap
 ----------------------------------

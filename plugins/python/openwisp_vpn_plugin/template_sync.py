@@ -101,7 +101,14 @@ def sync_template_binding_for_device(device, template=None):
         return "no-config"
     device = config.device
     if config.backend != OPENWRT_BACKEND:
-        return "unsupported-backend"
+        cleaned = False
+        template = template or ensure_passwall2_template()
+        if config.templates.filter(pk=template.pk).exists():
+            config.templates.remove(template)
+            cleaned = True
+        if has_passwall2_deactivation_lock(config):
+            cleaned = set_passwall2_deactivation_lock(config, locked=False) or cleaned
+        return "detached" if cleaned else "unsupported-backend"
     template = template or ensure_passwall2_template()
     try:
         profile = device.passwall2_profile
@@ -134,8 +141,6 @@ def sync_template_binding_for_device(device, template=None):
 
 def sync_template_binding_for_all_configs():
     template = ensure_passwall2_template()
-    for config in Config.objects.filter(backend=OPENWRT_BACKEND).select_related(
-        "device"
-    ):
+    for config in Config.objects.select_related("device"):
         sync_template_binding_for_device(config.device, template=template)
     return template

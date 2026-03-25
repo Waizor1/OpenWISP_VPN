@@ -111,8 +111,6 @@ def ensure_profile_for_device(sender, instance, created, **kwargs):
 
 @receiver(post_save, sender=Config)
 def ensure_template_for_openwrt_config(sender, instance, **kwargs):
-    if instance.backend != OPENWRT_BACKEND:
-        return
     transaction.on_commit(
         lambda: _sync_template_binding_for_device_id(instance.device_id)
     )

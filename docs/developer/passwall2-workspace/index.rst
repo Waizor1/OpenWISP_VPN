@@ -25,13 +25,14 @@ How to use this workspace
 Read these files in order when starting a new session:
 
 1. :doc:`reference/session-start-checklist`;
-2. :doc:`reference/sources-and-authority`;
-3. :doc:`reference/upstream-boundary-and-safety`;
-4. :doc:`reference/session-prompts`;
-5. :doc:`status/current-status`;
-6. :doc:`status/backlog`;
-7. :doc:`status/risk-register`;
-8. :doc:`status/progress-log`.
+2. :doc:`reference/handoff-summary`;
+3. :doc:`reference/sources-and-authority`;
+4. :doc:`reference/upstream-boundary-and-safety`;
+5. :doc:`reference/session-prompts`;
+6. :doc:`status/current-status`;
+7. :doc:`status/backlog`;
+8. :doc:`status/risk-register`;
+9. :doc:`status/progress-log`.
 
 Update policy
 -------------
@@ -62,9 +63,10 @@ Current operating stance
 .. toctree::
     :maxdepth: 2
 
+    ./reference/session-start-checklist.rst
+    ./reference/handoff-summary.rst
     ./reference/sources-and-authority.rst
     ./reference/upstream-boundary-and-safety.rst
-    ./reference/session-start-checklist.rst
     ./reference/session-prompts.rst
     ./status/current-status.rst
     ./status/backlog.rst

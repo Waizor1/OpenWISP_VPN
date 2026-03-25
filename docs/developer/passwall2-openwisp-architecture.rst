@@ -35,7 +35,13 @@ Current repository reality:
 - rendered preview and imported-vs-rendered diff;
 - raw-UCI preservation for unsupported imported sections;
 - duplicate managed singleton blocking for imported ``global`` style sections;
-- template attach/detach tied to management mode and device/config lifecycle.
+- template attach/detach tied to management mode and device/config lifecycle;
+- append-only per-device staged/live request records for staged/live intents,
+  capturing accepted/blocked outcomes plus device-level gate snapshots only;
+- minimal per-device staged apply jobs with status reporting; and
+- minimal explicit-list rollout jobs with halt/resume and per-device results;
+  plus append-only per-device recovery / rollback-preparation records for
+  successful staged apply attempts only.
 
 This means the current publish path is intentionally device-bound and safety
 oriented. There is no reusable shared baseline entity yet, and there is no
@@ -100,6 +106,39 @@ device-level workflow. That work must not begin until the support matrix,
 centralized safety services, and non-destructive import/reconcile gates are
 closed.
 
+Current narrow M5 contract for this repository state:
+
+- a minimal runtime baseline slice now exists for the current narrowed managed
+  subset only and only for explicit caller-supplied-list draft-only
+  materialization;
+- current runtime evidence includes per-profile in-memory results that
+  distinguish materialized targets from blocked targets on that path;
+- this path still does not provide cohort discovery, stored rollout jobs,
+  staged/live publication, or router publication;
+- this is not evidence of broad baseline support, fan-out, rollback readiness,
+  or API support;
+- if future implementation work and this design guidance disagree, the normative
+  support contract in
+  ``docs/developer/passwall2-support-matrix-and-invariants.rst`` remains
+  authoritative.
+
+Current narrowed M6 slice for this repository state:
+
+- request creation now records device-level staged/live intent as an append-only
+  per-device record only;
+- those records capture accepted/blocked outcome plus the gate snapshot seen at
+  creation time;
+- minimal per-device staged apply jobs with status reporting now also exist;
+- minimal explicit-list rollout jobs now also exist with halt/resume and per-
+  device results;
+- append-only per-device recovery / rollback-preparation records now also exist
+  for successful staged apply attempts only;
+- request creation does not auto-transition ``management_mode``, does not
+  publish staged/live state, and does not execute router actions;
+- this remains staged-only, explicit-list only, and device-level only and is
+  not evidence of cohort discovery, a live router execution/publication worker,
+  rollback execution, router-facing rollout APIs, or stronger rollback posture.
+
 Recommended target shape:
 
 - a reusable baseline object, likely shared or organization-scoped;
@@ -114,8 +153,19 @@ Recommended precedence:
 1. baseline defaults;
 2. cohort or group-scoped adjustments;
 3. device-specific overrides;
-4. preserved imported raw sections that are still unsupported or awaiting
-   operator resolution.
+4. device-local preserved raw content only as non-shared fallback or
+   conflict-review input.
+
+Precedence guardrails for any future implementation:
+
+- imported router secrets and other sensitive imported values must not be copied
+  upward into a shared baseline revision;
+- raw imported UCI must remain device-local review material and must not become
+  shared baseline payload;
+- unresolved conflicts must block baseline materialization for the affected
+  device rather than being embedded into shared baseline state;
+- device-local preserved raw content may inform device-draft review but must not
+  be published as shared baseline content.
 
 This preserves the current invariant that reviewable device state remains the
 last controlled step before publication.
@@ -140,6 +190,8 @@ What the rollout service must not do:
 
 - write a shared baseline directly to ``/etc/config/passwall2`` for many routers
   at once;
+- write a shared baseline directly to staged or live router targets without an
+  intervening per-device draft;
 - skip device-level diff, conflict checks, or staged publication;
 - allow a baseline revision to bypass duplicate singleton protections;
 - treat ``global rollout`` as a separate path with weaker safeguards.
@@ -216,8 +268,9 @@ Rollback posture
 ~~~~~~~~~~~~~~~~
 
 Until explicit rollback orchestration exists in product code, documentation and
-operations should assume rollback is semi-manual and must be planned before live
-promotion.
+operations should assume rollback remains execution-incomplete and must still be
+planned before live promotion even though rollback-preparation/history records
+now exist for successful staged apply attempts.
 
 That means:
 

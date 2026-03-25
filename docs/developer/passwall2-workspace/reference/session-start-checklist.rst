@@ -9,13 +9,14 @@ Start here
 Use the same startup order shown on the workspace landing page:
 
 1. Read ``docs/developer/passwall2-workspace/reference/session-start-checklist.rst``.
-2. Read ``docs/developer/passwall2-workspace/reference/sources-and-authority.rst``.
-3. Read ``docs/developer/passwall2-workspace/reference/upstream-boundary-and-safety.rst``.
-4. Read ``docs/developer/passwall2-workspace/reference/session-prompts.rst``.
-5. Read ``docs/developer/passwall2-workspace/status/current-status.rst``.
-6. Read ``docs/developer/passwall2-workspace/status/backlog.rst``.
-7. Read ``docs/developer/passwall2-workspace/status/risk-register.rst``.
-8. Read ``docs/developer/passwall2-workspace/status/progress-log.rst``.
+2. Read ``docs/developer/passwall2-workspace/reference/handoff-summary.rst``.
+3. Read ``docs/developer/passwall2-workspace/reference/sources-and-authority.rst``.
+4. Read ``docs/developer/passwall2-workspace/reference/upstream-boundary-and-safety.rst``.
+5. Read ``docs/developer/passwall2-workspace/reference/session-prompts.rst``.
+6. Read ``docs/developer/passwall2-workspace/status/current-status.rst``.
+7. Read ``docs/developer/passwall2-workspace/status/backlog.rst``.
+8. Read ``docs/developer/passwall2-workspace/status/risk-register.rst``.
+9. Read ``docs/developer/passwall2-workspace/status/progress-log.rst``.
 
 Then read ``docs/developer/passwall2-support-matrix-and-invariants.rst`` for the
 normative contract, and read
@@ -63,6 +64,8 @@ Update discipline for the end of a session
 If the session changed planning, status, or understanding, update the relevant
 workspace files before ending:
 
+- ``reference/handoff-summary.rst`` when preparing a transfer or when the
+  one-screen restart guidance changes;
 - ``status/current-status.rst`` for the overall snapshot;
 - ``status/backlog.rst`` for sequencing or task-state changes;
 - ``status/progress-log.rst`` for dated session notes;

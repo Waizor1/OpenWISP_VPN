@@ -5,7 +5,9 @@ from ..constants import (
     DEFAULT_STATIC_SECTIONS,
     DEFAULT_USER_AGENT,
 )
-from ..utils import split_line_values
+from ..utils import (
+    split_line_values,
+)
 
 
 def render_passwall2_profile(profile):
@@ -14,16 +16,20 @@ def render_passwall2_profile(profile):
         _render_global_forwarding_section(profile),
         _render_global_other_section(profile),
     ]
+    raw_section_types = {
+        section.get("type")
+        for section in (profile.raw_sections or [])
+        if isinstance(section, dict) and section.get("type")
+    }
     if profile.raw_sections:
         sections.extend(
             _render_raw_section(section) for section in profile.raw_sections
         )
-    else:
-        sections.extend(
-            _render_named_section(section_type, None, options)
-            for section_type, options in DEFAULT_STATIC_SECTIONS
-            if section_type != "global_other"
-        )
+    sections.extend(
+        _render_named_section(section_type, None, options)
+        for section_type, options in DEFAULT_STATIC_SECTIONS
+        if section_type != "global_other" and section_type not in raw_section_types
+    )
     sections.extend(
         _render_subscription(subscription)
         for subscription in profile.get_subscriptions_for_render()
@@ -70,10 +76,10 @@ def _render_global_forwarding_section(profile):
             ("udp_no_redir_ports", "disable"),
             ("tcp_redir_ports", "1:65535"),
             ("udp_redir_ports", "1:65535"),
-            ("accept_icmp", False),
-            ("prefer_nft", profile.prefer_nft),
-            ("tcp_proxy_way", profile.tcp_proxy_way),
-            ("ipv6_tproxy", profile.ipv6_tproxy),
+            ("accept_icmp", profile.accept_icmp),
+            ("prefer_nft", True),
+            ("tcp_proxy_way", "redirect"),
+            ("ipv6_tproxy", False),
         ]
     )
     return _render_named_section("global_forwarding", None, options)
@@ -87,6 +93,7 @@ def _render_global_other_section(profile):
                 profile.auto_detection_time or DEFAULT_AUTO_DETECTION_TIME,
             ),
             ("show_node_info", profile.show_node_info),
+            ("packet_steering", profile.packet_steering),
         ]
     )
     return _render_named_section("global_other", None, options)

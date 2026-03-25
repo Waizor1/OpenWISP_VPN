@@ -30,6 +30,11 @@ This workspace is for reference and execution tracking only. It must stay
 aligned with the authoritative Passwall2 developer docs and must not become a
 second source of truth for support claims or architecture decisions.
 
+For a developer or AI-agent takeover, start with
+``docs/developer/passwall2-workspace/reference/handoff-summary.rst`` and then
+follow the workspace startup order from
+``docs/developer/passwall2-workspace/reference/session-start-checklist.rst``.
+
 Passwall2 OpenWISP Baseline
 ---------------------------
 

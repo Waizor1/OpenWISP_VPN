@@ -162,6 +162,20 @@ This file is the repo-specific operating guide for agents working in
 - Developer guidance belongs under `docs/developer/` as `.rst`.
 - Keep operational and safety claims aligned with current code, and present differing local setup advice as context or caution rather than policy.
 
+## Passwall2 handoff and session continuity
+
+- Before starting new Passwall2 roadmap work, read:
+  - `docs/developer/passwall2-workspace/reference/handoff-summary.rst`
+  - `docs/developer/passwall2-workspace/status/current-status.rst`
+  - `docs/developer/passwall2-workspace/status/backlog.rst`
+  - `docs/developer/passwall2-workspace/status/risk-register.rst`
+  - `docs/developer/passwall2-workspace/status/progress-log.rst`
+- Treat the workspace handoff summary plus the support matrix as the current
+  continuity bundle for successor sessions.
+- If current code truth, validation evidence, and workspace status docs diverge,
+  fail closed: re-check the evidence and update the docs before making stronger
+  claims.
+
 ## Practical agent guidance
 
 - Before changing tests or workflows, decide whether the task needs the Selenium harness, containerized Django tests, or both.
