@@ -1,8 +1,90 @@
 #!/bin/bash
 set -e
 
+PYTHON_SCRIPTS_DIR=""
+PYTHON_SCRIPTS_SHIMS_DIR=""
+
+ensure_python_scripts_on_path() {
+	scripts_dir=""
+	if command -v python3 >/dev/null; then
+		scripts_dir="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))' 2>/dev/null || true)"
+	fi
+	if [ -n "$scripts_dir" ] && [ ! -f "$scripts_dir/openwisp-qa-format" ]; then
+		scripts_dir=""
+	fi
+	if [ -z "$scripts_dir" ]; then
+		scripts_dir="$(ls -d /mnt/c/Users/*/AppData/Local/Packages/PythonSoftwareFoundation.Python.*/LocalCache/local-packages/Python*/Scripts 2>/dev/null | head -n 1)"
+	fi
+	if [ -z "$scripts_dir" ]; then
+		return
+	fi
+	if command -v cygpath >/dev/null 2>&1 && [[ "$scripts_dir" =~ ^[A-Za-z]:\\ ]]; then
+		scripts_dir="$(cygpath -u "$scripts_dir")"
+	fi
+	PYTHON_SCRIPTS_DIR="$scripts_dir"
+	PATH="$scripts_dir:$PATH"
+}
+
+create_windows_command_shims() {
+	if [ -z "$PYTHON_SCRIPTS_DIR" ]; then
+		return
+	fi
+	shims_dir="$(mktemp -d)"
+	for tool in black docstrfmt isort; do
+		exe_path="$PYTHON_SCRIPTS_DIR/$tool.exe"
+		if [ ! -f "$exe_path" ]; then
+			continue
+		fi
+		cat >"$shims_dir/$tool" <<EOF
+#!/bin/sh
+exec "$exe_path" "\$@"
+EOF
+		chmod +x "$shims_dir/$tool"
+	done
+	PYTHON_SCRIPTS_SHIMS_DIR="$shims_dir"
+	PATH="$shims_dir:$PATH"
+}
+
+cleanup_windows_command_shims() {
+	if [ -n "$PYTHON_SCRIPTS_SHIMS_DIR" ] && [ -d "$PYTHON_SCRIPTS_SHIMS_DIR" ]; then
+		rm -rf "$PYTHON_SCRIPTS_SHIMS_DIR"
+	fi
+}
+
+docker_repo_path() {
+	pwd -W 2>/dev/null || pwd
+}
+
+run_shfmt() {
+	if command -v shfmt >/dev/null; then
+		shfmt -ln=bash "$@"
+		return
+	fi
+	docker run --rm \
+		-v "$(docker_repo_path):/workdir" \
+		-w /workdir \
+		mvdan/shfmt -ln=bash "$@"
+}
+
+run_openwisp_qa_format() {
+	if command -v openwisp-qa-format >/dev/null; then
+		openwisp-qa-format "$@"
+		return
+	fi
+	if [ -n "$PYTHON_SCRIPTS_DIR" ] && [ -f "$PYTHON_SCRIPTS_DIR/openwisp-qa-format" ]; then
+		bash "$PYTHON_SCRIPTS_DIR/openwisp-qa-format" "$@"
+		return
+	fi
+	echo "openwisp-qa-format: command not found" >&2
+	return 127
+}
+
+ensure_python_scripts_on_path
+create_windows_command_shims
+trap cleanup_windows_command_shims EXIT
+
 # format shell scripts
-shfmt -w -l .
+run_shfmt -w -l .
 
 # format python files
-openwisp-qa-format
+run_openwisp_qa_format

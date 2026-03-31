@@ -1,7 +1,8 @@
 Risk Register
 =============
 
-This register keeps the main Passwall2 / OpenWISP development risks explicit.
+This register keeps the main Passwall2 / OpenWISP development risks
+explicit.
 
 R1 - Incomplete import conflict resolution
 ------------------------------------------
@@ -12,24 +13,25 @@ Risk:
 
 - import/reconcile behavior now has snapshot history, non-destructive
   foundations, persisted unresolved conflict state, and explicit latest-
-  snapshot acknowledgement for the current narrow slice, but broader ambiguity
-  handling and conflict resolution are still incomplete.
+  snapshot acknowledgement for the current narrow slice, but broader
+  ambiguity handling and conflict resolution are still incomplete.
 
 Why it matters:
 
-- this can undermine safe takeover, later baseline fan-out, and operator trust.
+- this can undermine safe takeover, later baseline fan-out, and operator
+  trust.
 
 Current mitigation:
 
 - keep baseline and rollout work blocked;
 - require diff review and fail-closed sequencing;
-- keep imports append-only in snapshot history and preserve unmatched managed
-  children instead of silently deleting them;
+- keep imports append-only in snapshot history and preserve unmatched
+  managed children instead of silently deleting them;
 - persist unresolved import conflict state on snapshots for review;
-- block staged/live through the shared validation path while the latest stored
-  unresolved conflicts remain unacknowledged;
-- expose stored unresolved conflict state read-only in admin review and require
-  actor/timestamp/reason for explicit acknowledgement.
+- block staged/live through the shared validation path while the latest
+  stored unresolved conflicts remain unacknowledged;
+- expose stored unresolved conflict state read-only in admin review and
+  require actor/timestamp/reason for explicit acknowledgement.
 
 R2 - Split safety logic
 -----------------------
@@ -38,13 +40,13 @@ Severity: ``medium``
 
 Risk:
 
-- future router-impacting changes could drift back into scattered enforcement if
-  the shared safety seam is bypassed.
+- future router-impacting changes could drift back into scattered
+  enforcement if the shared safety seam is bypassed.
 
 Why it matters:
 
-- new automation or APIs could bypass protections if they stop using the shared
-  seam and reintroduce admin/form-only or signal-local checks.
+- new automation or APIs could bypass protections if they stop using the
+  shared seam and reintroduce admin/form-only or signal-local checks.
 
 Current mitigation:
 
@@ -52,7 +54,8 @@ Current mitigation:
   ``plugins/python/openwisp_vpn_plugin/safety.py``;
 - keep future changes extending that seam instead of reintroducing ad hoc
   checks in admin/forms/signals/template sync;
-- keep ``M3`` and later work blocked if new logic would bypass the shared seam.
+- keep ``M3`` and later work blocked if new logic would bypass the shared
+  seam.
 
 R3 - Raw-section precedence ambiguity
 -------------------------------------
@@ -61,22 +64,23 @@ Severity: ``high``
 
 Risk:
 
-- preserved raw UCI is necessary for unsupported content, but precedence between
-  managed output and raw sections can become unsafe if widened carelessly.
+- preserved raw UCI is necessary for unsupported content, but precedence
+  between managed output and raw sections can become unsafe if widened
+  carelessly.
 
 Why it matters:
 
-- live semantics could change without the structured model clearly expressing the
-  same behavior.
+- live semantics could change without the structured model clearly
+  expressing the same behavior.
 
 Current mitigation:
 
 - keep the support matrix explicit;
-- keep baseline precedence documented conservatively and do not treat the new
-  narrow runtime slice as broad baseline runtime evidence;
+- keep baseline precedence documented conservatively and do not treat the
+  new narrow runtime slice as broad baseline runtime evidence;
 - forbid imported secrets, raw imported UCI, unresolved conflicts, and
-  device-local preserved raw content from entering any future shared baseline
-  revision;
+  device-local preserved raw content from entering any future shared
+  baseline revision;
 - treat raw-section handling as a hotspot requiring extra review.
 
 R4 - Secret handling in imported state
@@ -86,25 +90,25 @@ Severity: ``high``
 
 Risk:
 
-- imported router config may contain secrets, endpoints, and other sensitive
-  operational data.
+- imported router config may contain secrets, endpoints, and other
+  sensitive operational data.
 
 Why it matters:
 
-- unsafe history storage, baseline reuse, logs, or API exposure could leak data
-  beyond the device-bound workflow.
+- unsafe history storage, baseline reuse, logs, or API exposure could leak
+  data beyond the device-bound workflow.
 
 Current mitigation:
 
 - keep secret handling as a documented invariant;
-- use redacted review output and snapshot secret markers in the current admin
-  workflow;
-- stop duplicating raw imported UCI into profile-level fallback storage on new
-  imports and narrow direct raw-snapshot history access inside admin;
+- use redacted review output and snapshot secret markers in the current
+  admin workflow;
+- stop duplicating raw imported UCI into profile-level fallback storage on
+  new imports and narrow direct raw-snapshot history access inside admin;
 - forbid any future shared baseline from embedding imported secrets or raw
   imported UCI;
-- block widened storage, sharing, or external APIs until retention and access
-  rules are closed enough for broader use.
+- block widened storage, sharing, or external APIs until retention and
+  access rules are closed enough for broader use.
 
 R5 - Bulk signal and template side effects
 ------------------------------------------
@@ -113,13 +117,13 @@ Severity: ``medium-high``
 
 Risk:
 
-- signal and template-sync behavior can have status and lifecycle side effects
-  that become riskier when broadened to many devices.
+- signal and template-sync behavior can have status and lifecycle side
+  effects that become riskier when broadened to many devices.
 
 Why it matters:
 
-- a change that looks safe for one profile can become disruptive at cohort or
-  fleet scale.
+- a change that looks safe for one profile can become disruptive at cohort
+  or fleet scale.
 
 Current mitigation:
 
@@ -133,18 +137,20 @@ Severity: ``high``
 
 Risk:
 
-- the project still lacks a complete rollback/history model for broad rollout,
-  even though narrow append-only rollback-preparation/history records now exist
-  for successful staged apply attempts.
+- the project still lacks a complete rollback/history model for broad
+  rollout, even though narrow append-only rollback-preparation/history
+  records now exist for successful staged apply attempts.
 
 Why it matters:
 
-- operators cannot rely on strong recovery guarantees after wider publication.
+- operators cannot rely on strong recovery guarantees after wider
+  publication.
 
 Current mitigation:
 
 - keep rollout/apply/rollback work blocked until history becomes explicit;
-- document rollback posture conservatively as planned or partial, not complete;
+- document rollback posture conservatively as planned or partial, not
+  complete;
 - do not treat rollback-preparation/history records as rollback execution.
 
 R7 - Premature baseline / rollout readiness claims
@@ -154,26 +160,26 @@ Severity: ``medium-high``
 
 Risk:
 
-- documentation or future sessions could describe the narrow ``M5`` or ``M6``
-  slices as if they already establish broad baseline, rollout, rollback, API,
-  or operational-readiness support.
+- documentation or future sessions could describe the narrow ``M5`` or
+  ``M6`` slices as if they already establish broad baseline, rollout,
+  rollback, API, or operational-readiness support.
 
 Why it matters:
 
-- this can erode the device-bound publication boundary and make ``M6`` or ``M7``
-  look closer than current repo evidence supports.
+- this can erode the device-bound publication boundary and make ``M6`` or
+  ``M7`` look closer than current repo evidence supports.
 
 Current mitigation:
 
 - keep ``M5`` documented as a minimal narrow runtime slice only, not broad
   baseline support;
 - keep ``M6`` documented only as a narrow staged-only, explicit-list,
-  device-level slice, not as fleet rollout, live execution, rollback execution,
-  router-facing API, or operational-readiness support;
-- keep ``M7`` blocked until scenario coverage, runbooks, and broader validation
-  evidence exist;
-- require future wording to distinguish architecture contract from implemented
-  behavior.
+  device-level slice, not as fleet rollout, live execution, rollback
+  execution, router-facing API, or operational-readiness support;
+- keep ``M7`` blocked until scenario coverage, runbooks, and broader
+  validation evidence exist;
+- require future wording to distinguish architecture contract from
+  implemented behavior.
 
 R8 - Status-document drift and contradictory gate posture
 ---------------------------------------------------------
@@ -182,23 +188,24 @@ Severity: ``medium-high``
 
 Risk:
 
-- workspace status docs or adjacent repo-intelligence notes can drift out of
-  sync with current repo evidence and with each other, making unsafe phase
-  transitions look approved.
+- workspace status docs or adjacent repo-intelligence notes can drift out
+  of sync with current repo evidence and with each other, making unsafe
+  phase transitions look approved.
 
 Why it matters:
 
-- contradictory wording can undermine fail-closed gate review even when the code
-  and tests remain conservative.
+- contradictory wording can undermine fail-closed gate review even when
+  the code and tests remain conservative.
 
 Current mitigation:
 
-- treat ``docs/developer/passwall2-workspace/status/current-status.rst`` plus the
-  normative support contract as the primary current-phase posture;
-- update ``backlog.rst``, ``risk-register.rst``, and ``progress-log.rst`` in the
-  same session whenever gate posture changes;
-- fail closed on any future phase-gate review when status wording is missing or
-  contradictory.
+- treat ``docs/developer/passwall2-workspace/status/current-status.rst``
+  plus the normative support contract as the primary current-phase
+  posture;
+- update ``backlog.rst``, ``risk-register.rst``, and ``progress-log.rst``
+  in the same session whenever gate posture changes;
+- fail closed on any future phase-gate review when status wording is
+  missing or contradictory.
 
 R9 - Validation-environment drift can hide the true product posture
 -------------------------------------------------------------------
@@ -207,27 +214,56 @@ Severity: ``medium-high``
 
 Risk:
 
-- local validation may remain partially blocked by host/runtime environment
-  issues even when the narrowed plugin workflow itself is green.
+- local validation may remain partially blocked by host/runtime
+  environment issues even when the narrowed plugin workflow itself is
+  green.
 
 Why it matters:
 
-- future sessions could misread a green plugin suite as full operational proof,
-  or misread current QA / Selenium failures as product regressions when they may
-  still be environment/tooling blockers.
+- future sessions could misread a green plugin suite as full operational
+  proof, or misread remaining QA failures as fresh product regressions
+  when the current evidence shows a mix of repo-wide debt and
+  environment/tooling concerns.
 
 Current mitigation:
 
 - record plugin-level evidence and stack-level blockers separately in the
   workspace status docs;
-- keep ``M7`` blocked until repo-wide QA and full stack runtime evidence are
-  both green enough for stronger claims;
-- treat the current ``run-qa-checks`` repo-wide import/format drift and the
-  current ``tests/runtests.py`` Celery/Selenium failures as explicit handoff
-  items, not as resolved status.
+- record that the current full stack ``tests/runtests.py`` path and
+  ``run-qa-checks`` path are green again in this workspace;
+- keep ``M7`` blocked until the documented router scenario matrix and
+  operator runbooks are executed on representative routers;
+- keep environment-specific warnings or gaps explicit when a validator is
+  green but a real-router scenario has not yet been exercised.
+
+R10 - Router package-management gap
+-----------------------------------
+
+Severity: ``medium-high``
+
+Risk:
+
+- operators may assume the current OpenWISP admin workflow can also detect
+  and upgrade router Passwall2/Xray/sing-box package versions, even though
+  current repo evidence only supports config management.
+
+Why it matters:
+
+- that assumption could leave routers on stale package versions while the
+  team believes remote upgrade coverage already exists;
+- it can also cause future sessions to overstate product readiness and
+  miss a separate security/operations backlog item.
+
+Current mitigation:
+
+- document the config-only boundary in the support matrix, developer
+  instructions, current-status page, scenario matrix, and operator
+  runbooks;
+- require any future package-management feature to be treated as new
+  product work with code, tests, docs, and real validation evidence.
 
 Monitoring rule
 ---------------
 
-If a future session reduces, closes, or adds any of these risks, update this
-page and the progress log in the same session.
+If a future session reduces, closes, or adds any of these risks, update
+this page and the progress log in the same session.

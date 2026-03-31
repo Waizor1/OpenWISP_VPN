@@ -1,57 +1,62 @@
 Developer / Agent Handoff Summary
 =================================
 
-Snapshot date: ``2026-03-26``
+Snapshot date: ``2026-03-31``
 
 Purpose
 -------
 
-This page is the fastest durable restart point for a successor developer or AI
-agent. Use it together with the workspace status pages; it is a concise entry
-point, not a replacement for the authoritative docs.
+This page is the fastest durable restart point for a successor developer
+or AI agent. Use it together with the workspace status pages; it is a
+concise entry point, not a replacement for the authoritative docs.
 
 One-screen project status
 -------------------------
 
-- Repository base: Docker OpenWISP ``24.11.2`` with a separate Passwall2 plugin
-  / customization overlay.
-- Safe publication boundary: device-bound only:
-  ``Passwall2Profile`` -> ``get_passwall2_context()`` -> managed template.
-- Current roadmap posture: ``P1`` through ``P5`` / ``M2`` through ``M6`` are
-  effectively complete only for the current narrow documented scope.
-- Current next safe step: ``P6`` / ``M7`` precheck, operational validation
-  planning, and runbook work.
+- Repository base: Docker OpenWISP ``24.11.2`` with a separate Passwall2
+  plugin / customization overlay.
+- Safe publication boundary: device-bound only: ``Passwall2Profile`` ->
+  ``get_passwall2_context()`` -> managed template.
+- Current roadmap posture: ``P1`` through ``P5`` / ``M2`` through ``M6``
+  are effectively complete only for the current narrow documented scope.
+- Current next safe step: execute the new ``P6`` / ``M7`` precheck bundle
+  on representative routers and record the results conservatively.
 - Current broad blockers: no broad rollout/live/rollback/router-facing API
   claims are justified yet.
+- Current package-management posture: router package upgrades for
+  Passwall2/Xray/sing-box are still outside the implemented surface.
 
 What is closed for the current narrow scope
 -------------------------------------------
 
 - ``M0``: developer docs and workspace continuity are in place.
-- ``M1``: support matrix and invariants are explicit and tied to current code /
-  tests for the current scope.
-- ``M2``: shared safety seams centralize the current router-impacting rules.
-- ``M3``: append-only import snapshots, conservative reconcile, explicit latest-
-  snapshot acknowledgement, and shared staged/live gating exist for the current
-  narrowed workflow.
+- ``M1``: support matrix and invariants are explicit and tied to current
+  code / tests for the current scope.
+- ``M2``: shared safety seams centralize the current router-impacting
+  rules.
+- ``M3``: append-only import snapshots, conservative reconcile, explicit
+  latest- snapshot acknowledgement, and shared staged/live gating exist
+  for the current narrowed workflow.
 - ``M4``: the current structured per-device UI slice covers only
-  ``global_forwarding.accept_icmp``,
-  ``global_other.auto_detection_time``,
-  ``global_other.show_node_info``, and
-  ``global_other.packet_steering``.
-- ``M5``: minimal baseline runtime exists only for explicit caller-supplied
-  draft-only materialization on that same four-field subset.
-- ``M6``: minimal staged-only device-level request, apply-job, rollout-job, and
-  rollback-preparation/history records exist only in the currently documented
-  narrow form.
+  ``global_forwarding.accept_icmp``, ``global_other.auto_detection_time``,
+  ``global_other.show_node_info``, and ``global_other.packet_steering``.
+- ``M5``: minimal baseline runtime exists only for explicit
+  caller-supplied draft-only materialization on that same four-field
+  subset, now with admin- only baseline-revision and explicit-list
+  materialization controls.
+- ``M6``: minimal staged-only device-level request, apply-job,
+  rollout-job, and rollback-preparation/history records exist only in the
+  currently documented narrow form, now with admin-only request / apply /
+  rollout controls around that same slice.
 
 What remains active
 -------------------
 
 - ``P0`` remains ongoing: keep the support contract, workspace status, and
   planning docs aligned with real code/tests.
-- ``P6`` / ``M7`` is the next safe step, but only as validation planning and
-  environment restoration first.
+- ``P6`` / ``M7`` is the next safe step, now as strict precheck/runbook
+  work plus repo-wide QA debt reduction rather than further environment
+  rescue.
 
 Validation state at handoff
 ---------------------------
@@ -59,41 +64,46 @@ Validation state at handoff
 Green now:
 
 - Docker stack bring-up for the current workspace.
+- ``docker compose config``.
 - ``docker compose exec dashboard python manage.py check``.
-- ``docker compose exec dashboard python manage.py test openwisp_vpn_plugin``
-  with ``177 tests`` and ``5 skipped``.
+- ``docker compose exec nginx nginx -t``.
+- ``python3 tests/runtests.py``.
+- ``docker compose exec dashboard python manage.py test
+  openwisp_vpn_plugin`` with ``182 tests`` and ``5 skipped``.
 
 Still blocked / not green:
 
-- ``./run-qa-checks`` currently stops on repo-wide import/format drift.
-- ``python3 tests/runtests.py`` currently fails in this workspace on Celery
-  worker readiness plus Selenium/Chrome session creation.
+- stronger ``M7`` wording still depends on executing the router scenario
+  matrix and operator runbooks against representative routers;
+- router package-management and version-upgrade actions for
+  Passwall2/Xray/sing-box are still not implemented in the current admin
+  surface.
 
 Interpretation:
 
-- treat plugin-level runtime evidence and repo-wide QA / Selenium evidence as
-  separate signals;
-- do not promote the repo to broad operational-readiness wording from the green
-  plugin suite alone;
-- carry the current non-green QA / E2E state forward explicitly in future
-  handoffs until it is actually resolved.
+- treat plugin-level runtime evidence, full-stack Selenium/runtime
+  evidence, and repo-wide QA evidence as separate signals;
+- do not promote the repo to broad operational-readiness wording from the
+  green validators alone without matrix execution on real routers;
+- carry the router package-management gap forward explicitly in future
+  handoffs until product code exists for it.
 
 Next safe tasks for the successor
 ---------------------------------
 
-1. Restore a green ``./run-qa-checks`` path and document whether remaining
-   failures are repo-wide drift versus real new blockers.
-2. Restore a green ``python3 tests/runtests.py`` path by resolving the current
-   Celery and Selenium/Chrome environment blockers.
-3. Produce the strict ``M7`` precheck bundle:
+1. Execute and record the strict ``M7`` precheck bundle on representative
+   routers:
 
-   - router scenario matrix for takeover, deactivation, delete, canary rollout,
-     and recovery;
+   - router scenario matrix for takeover, deactivation, delete, canary
+     rollout, and recovery;
    - runbooks for apply, halt, rollback, and incident response;
    - exact evidence threshold needed before any stronger readiness claim.
 
-4. Keep the support matrix, architecture guidance, implementation plan, and
-   workspace status docs aligned if code truth changes.
+2. Decide separately whether router package-management belongs in scope.
+   If yes, treat it as new product work rather than as part of the current
+   config-only surface.
+3. Keep the support matrix, architecture guidance, implementation plan,
+   and workspace status docs aligned if code truth changes.
 
 Do-not-start list
 -----------------
@@ -102,8 +112,8 @@ Do-not-start list
 - live router execution / publication worker claims;
 - rollback execution claims;
 - router-facing baseline or rollout APIs;
-- wording that hides the current non-green repo-wide QA state or the current
-  non-green ``tests/runtests.py`` state.
+- wording that hides the current config-only boundary or invents router
+  package-upgrade support.
 
 Fast restart order
 ------------------
@@ -114,12 +124,14 @@ Read these first when taking over the project:
 2. ``docs/developer/instructions.rst``
 3. ``docs/developer/passwall2-workspace/reference/session-start-checklist.rst``
 4. ``docs/developer/passwall2-workspace/reference/handoff-summary.rst``
-5. ``docs/developer/passwall2-workspace/status/current-status.rst``
-6. ``docs/developer/passwall2-workspace/status/backlog.rst``
-7. ``docs/developer/passwall2-workspace/status/risk-register.rst``
-8. ``docs/developer/passwall2-workspace/status/progress-log.rst``
-9. ``docs/developer/passwall2-support-matrix-and-invariants.rst``
-10. ``docs/developer/passwall2-openwisp-implementation-plan.rst``
+5. ``docs/developer/passwall2-workspace/reference/router-scenario-matrix.rst``
+6. ``docs/developer/passwall2-workspace/reference/operator-runbooks.rst``
+7. ``docs/developer/passwall2-workspace/status/current-status.rst``
+8. ``docs/developer/passwall2-workspace/status/backlog.rst``
+9. ``docs/developer/passwall2-workspace/status/risk-register.rst``
+10. ``docs/developer/passwall2-workspace/status/progress-log.rst``
+11. ``docs/developer/passwall2-support-matrix-and-invariants.rst``
+12. ``docs/developer/passwall2-openwisp-implementation-plan.rst``
 
 Primary code touchpoints for current truth
 ------------------------------------------
@@ -134,8 +146,8 @@ Primary code touchpoints for current truth
 Handoff rule
 ------------
 
-If a future session changes phase posture, validation status, or the safe-next-
-step recommendation, update this page together with:
+If a future session changes phase posture, validation status, or the
+safe-next- step recommendation, update this page together with:
 
 - ``status/current-status.rst``;
 - ``status/backlog.rst``;
