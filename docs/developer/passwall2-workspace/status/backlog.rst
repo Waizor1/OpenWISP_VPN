@@ -99,6 +99,9 @@ Current position:
 - the current structured per-device slice now covers only
   ``global_forwarding.accept_icmp``, ``global_other.auto_detection_time``,
   ``global_other.show_node_info``, and ``global_other.packet_steering``;
+- a separate superuser-only full raw UCI editor now exists for one-device
+  whole-config round-trip review/editing through the same draft/import
+  safety path;
 - all remaining ``global_other`` keys, broader ``global_forwarding``
   defaults, static default sections, baseline widening,
   rollout/apply/rollback widening, and API widening remain out of scope or
@@ -199,7 +202,7 @@ Current position:
 - ``M7`` is not ready for broad claims even though the current narrow
   ``M6`` slice exists in code/tests and the latest recorded workspace
   validation notes a green plugin-suite run for the narrowed workflow with
-  ``182 tests`` and ``5 skipped`` plus a green full ``python3
+  ``214 tests`` and ``5 skipped`` plus a green full ``python3
   tests/runtests.py`` run;
 - the repo now has a router scenario matrix for takeover, deactivation,
   delete, canary rollout, and recovery cases;
@@ -210,9 +213,10 @@ Current position:
 - the next safe work here is therefore execution of the new ``M7``
   precheck bundle on representative routers plus conservative result
   recording, not broader rollout/live/API implementation;
-- router package-management and version-upgrade support for
-  Passwall2/Xray/sing-box remains unimplemented and must be treated as
-  separate product work if needed.
+- automatic version detection, background polling, and policy-driven
+  package-management support beyond the current per-device plus
+  explicit-list status-refresh and package-upgrade surface for
+  Passwall2/Xray/sing-box remains separate product work if needed.
 
 Do-not-start list
 -----------------

@@ -91,7 +91,7 @@ Authoritative statements that should not be rephrased loosely
 Keep these exact ideas stable across future edits:
 
 - the safe publication boundary is device-bound today;
-- upstream base is effectively Docker OpenWISP ``24.11.2`` with a separate
+- upstream base is effectively Docker OpenWISP ``25.10.2`` with a separate
   plugin/customization overlay;
 - baseline materialization, rollout/apply/rollback, and router-facing API
   work must not start before earlier safety gates close;

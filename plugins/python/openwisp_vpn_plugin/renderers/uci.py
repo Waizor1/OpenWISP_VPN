@@ -4,10 +4,9 @@ from ..constants import (
     DEFAULT_AUTO_DETECTION_TIME,
     DEFAULT_STATIC_SECTIONS,
     DEFAULT_USER_AGENT,
+    SUPPRESS_DEFAULT_STATIC_SECTION_MARKER,
 )
-from ..utils import (
-    split_line_values,
-)
+from ..utils import split_line_values
 
 
 def render_passwall2_profile(profile):
@@ -172,6 +171,8 @@ def _render_named_section(section_type, section_name, options, extra_options=Non
 
 
 def _render_raw_section(section):
+    if section.get(SUPPRESS_DEFAULT_STATIC_SECTION_MARKER):
+        return ""
     lines = [
         "config {0}{1}".format(
             section["type"],

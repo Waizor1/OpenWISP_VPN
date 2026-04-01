@@ -6,13 +6,13 @@ Docker OpenWISP with Passwall2 Plugin
     **Source code**: `github.com/openwisp/docker-openwisp
     <https://github.com/openwisp/docker-openwisp>`_.
 
-This repository is effectively based on Docker OpenWISP ``24.11.2`` and adds
-local Passwall2/OpenWrt management extensions in a separate
+This repository is effectively based on Docker OpenWISP ``25.10.2`` and
+adds local Passwall2/OpenWrt management extensions in a separate
 ``openwisp_vpn_plugin`` customization layer.
 
-Docker OpenWISP still provides the isolated and reproducible environment used
-to run the stack, while the plugin provides the current Passwall2 management
-baseline documented in the developer guides.
+Docker OpenWISP still provides the isolated and reproducible environment
+used to run the stack, while the plugin provides the current Passwall2
+management baseline documented in the developer guides.
 
 The following diagram illustrates the role of Docker OpenWISP within the
 OpenWISP architecture.

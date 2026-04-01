@@ -10,6 +10,334 @@ Historical-log note:
 - treat entries below as historical continuity notes that do not override
   the latest current-status snapshot.
 
+2026-04-01 - Full plugin suite revalidated after explicit re-enable template fix
+--------------------------------------------------------------------------------
+
+Context:
+
+- the package-batch slice and doc sync needed fresh end-to-end runtime
+  proof, not only targeted tests;
+- the first long full-suite run surfaced one real regression: explicit
+  re-enable of Passwall2 management after config deactivation did not
+  re-attach the managed template.
+
+What changed:
+
+- fixed ``template_sync.py`` so only active config deactivation blocks
+  template re-attachment and config refresh;
+- preserved the fail-closed behavior for device-deactivated and
+  deactivation-lock paths;
+- revalidated the earlier package-batch slice plus the historical
+  deactivation/re-enable recovery path against the full plugin suite.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test --noinput
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_explicit_reenable_clears_deactivation_lock_and_reattaches_template
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_deactivating_config_does_not_reattach_template_or_become_modified
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_deactivating_managed_device_keeps_config_deactivated_and_allows_delete``
+- ``docker compose exec dashboard python manage.py test --noinput
+  openwisp_vpn_plugin``
+- result: ``214 tests`` run, ``5 skipped``, ``OK``
+- ``docker compose exec dashboard python manage.py check``
+- ``docker compose exec dashboard python manage.py makemigrations
+  openwisp_vpn_plugin --check --dry-run``
+- ``bash ./run-qa-checks``
+
+Posture after this slice:
+
+- the current plugin runtime is green again end to end on the upgraded
+  ``25.10.2`` workspace base;
+- the explicit-list package batch slice and the older deactivation
+  recovery path now coexist without the re-enable regression;
+- realtime sync, background polling, automatic version detection, and
+  autonomous fleet policy remain out of scope.
+
+2026-04-01 - Explicit-list package batch workflow added for selected Passwall2 profiles
+---------------------------------------------------------------------------------------
+
+Context:
+
+- the repo already had per-device package status refresh and package
+  upgrade actions, but the user also needed a controlled multi-router path
+  for selected devices without inventing background polling or autonomous
+  fleet policy;
+- the safest extension was to keep the existing per-device SSH command
+  workflow as the execution primitive and add append-only batch audit
+  records on top.
+
+What changed:
+
+- added ``Passwall2PackageBatchJob`` and ``Passwall2PackageBatchResult``
+  as append-only audit records for explicit-list package refresh and
+  package-upgrade requests;
+- added ``create_passwall2_package_batch_job()`` as the service entry
+  point for selected-profile package batches;
+- added latest-known package fleet summaries on the Passwall2 profile
+  changelist plus stale-status detection for stored package snapshots;
+- added admin changelist actions that queue package-status refresh or
+  package-upgrade batches for the selected profiles and redirect the
+  operator to the readonly batch audit;
+- kept batch upgrade intentionally stricter than the single-device button:
+  each selected profile must already have a latest successful non-stale
+  status snapshot that reports a supported update before it can be queued;
+- updated the workspace and support docs so they now describe the real
+  implemented package boundary as per-device plus explicit-list operator
+  workflows, not as automatic version detection or autonomous fleet
+  policy.
+
+Validation:
+
+- ``python -m py_compile plugins/python/openwisp_vpn_plugin/models.py
+  plugins/python/openwisp_vpn_plugin/services.py
+  plugins/python/openwisp_vpn_plugin/admin.py
+  plugins/python/openwisp_vpn_plugin/tests.py``
+- ``docker compose exec dashboard python manage.py makemigrations
+  openwisp_vpn_plugin --name passwall2packagebatchjob --noinput``
+- ``docker compose exec dashboard python manage.py check``
+- ``docker compose exec dashboard python manage.py makemigrations
+  openwisp_vpn_plugin --check --dry-run``
+- targeted plugin tests for package batch refresh, guarded batch upgrade,
+  admin batch actions, and stale summary rendering;
+- ``bash ./run-qa-checks``
+
+Posture after this slice:
+
+- OpenWISP admin in this repo now supports per-device package actions plus
+  explicit-list package refresh/upgrade batches with append-only audit
+  results;
+- automatic version detection, background polling, realtime sync, and
+  autonomous fleet package policy remain separate product work.
+
+2026-04-01 - Docker OpenWISP runtime base moved from 24.11.2 to 25.10.2
+-----------------------------------------------------------------------
+
+Context:
+
+- the workspace had been pinned to Docker OpenWISP ``24.11.2`` while the
+  official upstream stable line had already advanced;
+- the user explicitly needed the local control plane to be both current
+  and testable before real-router validation.
+
+What changed:
+
+- updated the runtime pin to ``OPENWISP_IMAGE_TAG=25.10.2`` in ``.env``;
+- aligned the main repo metadata/docs that describe the effective OpenWISP
+  base with ``25.10.2`` so normal restarts do not drift back to
+  ``24.11.2`` claims;
+- pulled the official ``25.10.2`` OpenWISP images and recreated the
+  running services on that newer base without rebuilding local images.
+
+Validation:
+
+- ``docker pull openwisp/openwisp-dashboard:25.10.2``
+- ``docker compose ps`` now shows dashboard/api/websocket/celery/nginx/
+  freeradius/openvpn/postfix on ``25.10.2``
+- ``docker compose exec dashboard python manage.py check``
+- ``docker compose exec dashboard python manage.py test --keepdb --noinput
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_profile_admin_exposes_full_uci_editor_control
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_prefills_rendered_config_for_superuser
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_requires_superuser
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_imports_full_config_into_draft
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_can_suppress_default_static_sections
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_shows_validation_errors_instead_of_500
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_creates_custom_connection_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_router_config_import_operation_processes_successful_command_output
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_router_config_import_operation_fails_when_markers_are_missing
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_requires_enabled_ssh_connection
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_requires_reachable_management_address
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_blocks_duplicate_in_progress_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_import_live_uci_view_creates_router_config_import_operation``
+
+Posture after this slice:
+
+- the live workspace is no longer running the older ``24.11.2`` OpenWISP
+  images;
+- the current Passwall2 plugin slice proved clean on top of the upgraded
+  ``25.10.2`` base for the verified admin full-UCI/live-import workflow.
+
+2026-04-01 - Superuser-only full raw UCI editor added for one-device Passwall2 round-trip
+-----------------------------------------------------------------------------------------
+
+Context:
+
+- the repo already had manual text import plus the new live-router
+  fetch/import action, but the user still needed whole-config visibility
+  and editing for unsupported Passwall2 surfaces on one device;
+- the fastest honest path was to reuse the existing import/reconcile path
+  instead of pretending the structured model already covered every LuCI
+  field.
+
+What changed:
+
+- added ``Passwall2FullConfigForm`` plus a new
+  ``Passwall2ProfileAdmin.edit_full_uci_view`` admin route and button;
+- restricted that editor to superusers because it exposes unredacted
+  ``/etc/config/passwall2`` values, including secrets;
+- wired saves back through ``import_passwall2_uci()`` with a dedicated
+  source label so the existing append-only snapshot, diff, reconcile, and
+  staged/live safety workflow remains the only write path;
+- added raw-section suppression markers so this full-editor path can also
+  preserve explicit omission of renderer-provided static default sections
+  in the current one-device draft;
+- updated the support contract and workspace continuity docs to state
+  clearly that this is whole-config round-trip visibility/editing for one
+  device, not a claim of full structured parity or realtime sync.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test --keepdb --noinput
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_profile_admin_exposes_full_uci_editor_control
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_prefills_rendered_config_for_superuser
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_requires_superuser
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_imports_full_config_into_draft
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_can_suppress_default_static_sections
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_full_uci_editor_view_shows_validation_errors_instead_of_500``
+- ``docker compose exec dashboard python manage.py test --keepdb --noinput
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_creates_custom_connection_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_router_config_import_operation_processes_successful_command_output
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_router_config_import_operation_fails_when_markers_are_missing
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_requires_enabled_ssh_connection
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_requires_reachable_management_address
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_blocks_duplicate_in_progress_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_import_live_uci_view_creates_router_config_import_operation``
+- ``docker compose exec dashboard python manage.py check``
+- ``docker compose exec dashboard python manage.py makemigrations
+  openwisp_vpn_plugin --check --dry-run``
+- ``bash ./run-qa-checks``
+
+Posture after this slice:
+
+- OpenWISP admin in this repo can now fetch one router's live
+  ``/etc/config/passwall2`` into draft and open a superuser-only full raw
+  UCI editor for one-device whole-config review/editing;
+- this is still device-bound draft management, not realtime bidirectional
+  sync, not fleet orchestration, and not full structured Passwall2/LuCI
+  parity.
+
+2026-04-01 - Per-device live router Passwall2 import via OpenWISP SSH command
+-----------------------------------------------------------------------------
+
+Context:
+
+- the repo already allowed manual paste/import of existing Passwall2 UCI,
+  but that still left a painful gap between the OpenWISP draft and the
+  real router file;
+- the user needed a direct way to pull the current
+  ``/etc/config/passwall2`` from one router without inventing broader
+  realtime-sync claims.
+
+What changed:
+
+- added ``Passwall2RouterConfigImportOperation`` as a command-backed
+  per-device audit record for fetching live router config through the
+  existing OpenWISP connection subsystem;
+- added ``create_passwall2_router_config_import_operation`` to queue a
+  fixed SSH-backed custom command that reads ``/etc/config/passwall2``
+  with begin/end markers for safe extraction;
+- added ``process_passwall2_router_config_import_operation`` plus a
+  ``connection.Command`` post-save hook so successful command completion
+  automatically imports the fetched UCI into the existing
+  ``import_passwall2_uci()`` draft/snapshot workflow;
+- added the ``Fetch live UCI from router`` confirmation action to the
+  Passwall2 profile admin plus readonly review/admin links for the latest
+  router-import operation;
+- updated the support matrix and workspace continuity docs to reflect the
+  new per-device fetch/import scope while still keeping continuous sync
+  blocked.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test --keepdb --noinput
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_creates_custom_connection_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_router_config_import_operation_processes_successful_command_output
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_router_config_import_operation_fails_when_markers_are_missing
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_requires_enabled_ssh_connection
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_requires_reachable_management_address
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_router_config_import_operation_blocks_duplicate_in_progress_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_import_live_uci_view_creates_router_config_import_operation
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_status_snapshot_creates_custom_connection_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_refresh_package_status_view_creates_package_status_snapshot``
+- ``docker compose exec dashboard python manage.py check``
+- ``docker compose exec dashboard python manage.py makemigrations
+  openwisp_vpn_plugin --check --dry-run``
+
+Posture after this slice:
+
+- OpenWISP admin in this repo can now fetch/import one router's live
+  ``/etc/config/passwall2`` through the existing SSH command subsystem and
+  land that state in the same draft/snapshot review workflow used by
+  manual imports;
+- this is still a per-device operator-triggered workflow, not automatic
+  polling, not fleet sync, and not realtime bidirectional reconciliation.
+
+2026-04-01 - Per-device router package status and upgrade workflows implemented
+-------------------------------------------------------------------------------
+
+Context:
+
+- the user needed OpenWISP admin to trigger Passwall2/Xray/sing-box
+  package upgrades on individual routers, not only manage rendered config;
+- the repo already had a working OpenWISP connection subsystem with
+  ``connection.Command`` and SSH device connections that could be reused
+  safely.
+
+What changed:
+
+- added append-only ``Passwall2PackageUpgradeOperation`` audit records
+  linked to OpenWISP connection commands;
+- added append-only ``Passwall2PackageStatusSnapshot`` records linked to
+  OpenWISP connection commands so one router can be checked before the
+  upgrade action is requested;
+- added ``create_passwall2_package_upgrade_operation`` to queue a fixed
+  router-side ``opkg`` command for installed ``luci-app-passwall2``,
+  ``passwall2``, ``xray-core``, ``xray``, and ``sing-box`` packages;
+- added ``create_passwall2_package_status_snapshot`` to queue a fixed
+  router-side ``opkg`` status-refresh command that records installed and
+  upgradable package state for those same targets;
+- added the ``Upgrade router packages`` confirmation action to the
+  Passwall2 profile admin plus readonly audit/admin links for command
+  output review;
+- added the ``Refresh router package status`` confirmation action plus
+  readonly admin review links for the latest status snapshot;
+- added regression tests for service guards, package-status parsing,
+  append-only behavior, and the admin POST flows;
+- updated the support matrix, runbooks, and status docs to reflect the new
+  per-device-only scope.
+
+Validation:
+
+- ``docker compose exec dashboard python manage.py test --keepdb --noinput
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_upgrade_operation_creates_custom_connection_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_status_snapshot_creates_custom_connection_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_package_status_snapshot_parses_installed_and_upgradable_packages
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_status_snapshot_requires_enabled_ssh_connection
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_status_snapshot_requires_reachable_management_address
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_status_snapshot_blocks_duplicate_in_progress_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_package_status_snapshot_records_are_append_only
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_upgrade_operation_requires_enabled_ssh_connection
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_upgrade_operation_requires_reachable_management_address
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_create_package_upgrade_operation_blocks_duplicate_in_progress_command
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_package_upgrade_operation_records_are_append_only
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_profile_admin_exposes_package_upgrade_control
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_upgrade_packages_now_view_creates_package_upgrade_operation
+  openwisp_vpn_plugin.tests.Passwall2PluginTests.test_refresh_package_status_view_creates_package_status_snapshot``
+- ``docker compose exec dashboard python manage.py check``
+- ``docker compose exec dashboard python manage.py makemigrations
+  openwisp_vpn_plugin --check --dry-run``
+- ``docker compose exec dashboard python manage.py migrate``
+- ``bash ./run-qa-checks``
+
+Posture after this slice:
+
+- OpenWISP admin in this repo can now queue per-device ``opkg`` status
+  refresh and upgrade actions for fixed Passwall2/Xray/sing-box package
+  targets via the existing SSH connection subsystem;
+- the latest package-status snapshot can be reviewed manually to see
+  installed and upgradable state before pressing the upgrade button;
+- automatic version detection, fleet-wide package policy, and real-router
+  validation remain separate readiness gaps.
+
 2026-03-31 - Repo-wide QA closed for current workspace; M7 precheck bundle documented
 -------------------------------------------------------------------------------------
 
@@ -35,9 +363,9 @@ What changed:
   response procedures;
 - updated workspace continuity docs so successor sessions now read the new
   ``M7`` precheck bundle before making stronger readiness claims;
-- recorded explicitly in authoritative docs that the repo currently
-  manages Passwall2 configuration only and does not upgrade router
-  Passwall2/Xray/sing-box packages from OpenWISP admin.
+- recorded explicitly in authoritative docs that the repo at that
+  checkpoint managed Passwall2 configuration only and did not yet upgrade
+  router Passwall2/Xray/sing-box packages from OpenWISP admin.
 
 Validation:
 
@@ -55,8 +383,8 @@ Posture after this slice:
 - broader production-readiness claims remain blocked until the router
   scenario matrix and operator runbooks are executed on representative
   routers;
-- router package-management remains outside the implemented product
-  surface.
+- router package-management remained outside the implemented product
+  surface at that checkpoint.
 
 2026-03-31 - Full stack runtime restored; repo-wide QA wrapper repaired but debt remains
 ----------------------------------------------------------------------------------------

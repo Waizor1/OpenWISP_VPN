@@ -1,12 +1,12 @@
 Current Status
 ==============
 
-Snapshot date: ``2026-03-31``
+Snapshot date: ``2026-04-01``
 
 Repository state relevant to this workspace
 -------------------------------------------
 
-- The repository is effectively based on Docker OpenWISP ``24.11.2``.
+- The repository is effectively based on Docker OpenWISP ``25.10.2``.
 - Passwall2 work is implemented through a separate plugin/customization
   overlay.
 - The current safe publication boundary remains device-bound:
@@ -31,8 +31,12 @@ Current safe interpretation
 
 - device-bound publication is the only currently documented safe
   publication boundary;
-- import, diff, preview, and staged-before-live remain part of the present
+- import, diff, preview, staged-before-live, and per-device
+  admin-triggered live-router fetch/import remain part of the present
   safety posture;
+- one-device-at-a-time full raw UCI review/edit now also exists as a
+  superuser-only admin workflow on top of the same import/snapshot safety
+  path;
 - broader baseline, rollout, and router-facing API widening remain blocked
   until earlier safety gates close further;
 - rollback remains weaker than the desired end state because a full
@@ -74,10 +78,12 @@ Current phase posture against the roadmap
     ``global_forwarding.accept_icmp``,
     ``global_other.auto_detection_time``, ``global_other.show_node_info``,
     and ``global_other.packet_steering``. All remaining ``global_other``
-    keys, non-scoped ``global_forwarding`` defaults, static default
-    sections, baseline/materialization, fleet behavior,
-    rollout/apply/rollback, and API widening remain out of scope or
-    blocked. The device-bound publication boundary is unchanged.
+    keys, non-scoped ``global_forwarding`` defaults, baseline/
+    materialization, fleet behavior, rollout/apply/rollback, and API
+    widening remain out of scope or blocked. A separate superuser-only
+    full raw UCI editor now exists for per-device round-trip visibility
+    and editing of the whole draft, but that does not upgrade the
+    structured subset claim or the device-bound publication boundary.
 
 ``M5`` baseline materialization into device drafts:
     effectively complete for the current narrowed scope only: a minimal
@@ -105,7 +111,7 @@ Current phase posture against the roadmap
     router publication. The latest recorded workspace validation for this
     narrow slice now also includes a Docker-backed ``manage.py check``
     pass plus a full ``docker compose exec dashboard python manage.py test
-    openwisp_vpn_plugin`` suite pass with ``182 tests`` and ``5 skipped``.
+    openwisp_vpn_plugin`` suite pass with ``214 tests`` and ``5 skipped``.
     Broader baseline persistence semantics, fan-out,
     rollout/apply/rollback, rollback readiness, and API work remain
     blocked.
@@ -131,7 +137,7 @@ Current phase posture against the roadmap
     rollout creation / execute / halt / resume actions around that same
     narrow slice. The latest recorded workspace validation now notes a
     full ``docker compose exec dashboard python manage.py test
-    openwisp_vpn_plugin`` suite pass with ``182 tests`` and ``5 skipped``
+    openwisp_vpn_plugin`` suite pass with ``214 tests`` and ``5 skipped``
     for the narrowed workflow. That recorded validation is still not
     enough to open broader rollout, rollback, API, or
     operational-readiness claims.
@@ -139,18 +145,30 @@ Current phase posture against the roadmap
 ``M7`` operational validation:
     not ready for broad claims yet, but the repo now has the missing
     precheck bundle in docs: ``reference/router-scenario-matrix.rst`` and
-    ``reference/operator-runbooks.rst``. The latest ``2026-03-31``
+    ``reference/operator-runbooks.rst``. The latest ``2026-04-01``
     validation pass now confirms Docker bring-up, ``docker compose
     config``, ``docker compose exec nginx nginx -t``, ``docker compose
     exec dashboard python manage.py check``, a green full ``python3
     tests/runtests.py`` run, a green full ``docker compose exec dashboard
-    python manage.py test openwisp_vpn_plugin`` suite with ``182 tests``
+    python manage.py test openwisp_vpn_plugin`` suite with ``214 tests``
     and ``5 skipped``, and a green repo-wide ``bash ./run-qa-checks`` pass
     for code/doc validators in the current workspace. Stronger readiness
     wording is still blocked until the new scenario matrix and runbooks
-    are executed on representative routers. Router package-management and
-    version-upgrade actions for Passwall2/Xray/ sing-box also remain
-    outside the implemented surface.
+    are executed on representative routers. The repo now also includes
+    per-device admin-triggered SSH fetch/import of live
+    ``/etc/config/passwall2``, a superuser-only full raw UCI editor, plus
+    package-status refresh and package-upgrade workflows for fixed
+    Passwall2/Xray/sing-box ``opkg`` targets. The live-router import is
+    still a one-shot per-device admin action, not continuous sync. The
+    full raw UCI editor is still per-device and draft-bound, not realtime
+    bidirectional sync or full structured parity. The latest package
+    status refresh can show installed and upgradable state for those fixed
+    targets on one router before the operator requests the upgrade, and
+    the profile changelist now also exposes explicit-list batch refresh
+    and upgrade actions with append-only batch jobs/results plus stale
+    status visibility. Automatic version detection, background polling,
+    and autonomous fleet package policy still remain outside the
+    implemented surface.
 
 What is safe to work on next
 ----------------------------
@@ -164,8 +182,12 @@ What is safe to work on next
   baseline or rollout work;
 - improve documentation and status tracking that help future sessions
   avoid unsafe sequencing;
-- decide separately whether router package-management belongs in scope,
-  because current repo evidence still covers config management only.
+- decide separately whether automatic version detection, background
+  polling, or policy-driven fleet package management belongs in scope,
+  because current repo evidence now covers per-device operator-triggered
+  live-config fetch/import plus per-device and explicit-list
+  operator-triggered package status/upgrade workflows, but not autonomous
+  fleet management.
 
 What is not safe to start yet
 -----------------------------
@@ -181,16 +203,20 @@ What is not safe to start yet
   before earlier gates close;
 - operational-readiness wording that treats the green plugin suite by
   itself as sufficient evidence for ``M7``;
-- any wording that invents Passwall2/Xray/sing-box package-upgrade support
-  in the current admin surface.
+- any wording that invents automatic version detection, background
+  polling, or autonomous fleet Passwall2/Xray/sing-box package policy in
+  the current admin surface.
 
 Operator-facing posture
 -----------------------
 
 - The repository should still be described as having a working Passwall2
   safety baseline, not a finished fleet-management product.
-- The repository should also be described as a config-management surface,
-  not as a router package-management surface.
+- The repository should also be described as a config-management surface
+  with per-device live-router import, a superuser-only full raw UCI
+  editor, per-device package hooks, and explicit-list package batch jobs,
+  not as a finished realtime sync or autonomous router package-management
+  platform.
 - Documentation and planning should continue to distinguish clearly
   between implemented behavior, blocked future work, and target end-state
   architecture.

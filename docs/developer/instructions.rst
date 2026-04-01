@@ -40,7 +40,7 @@ Passwall2 OpenWISP Baseline
 ---------------------------
 
 This repository is no longer documenting a placeholder Passwall2
-extension. It is effectively based on Docker OpenWISP ``24.11.2``, with
+extension. It is effectively based on Docker OpenWISP ``25.10.2``, with
 ``plugins/python/openwisp_vpn_plugin`` providing the current Passwall2
 behavior through a separate plugin/customization layer.
 
@@ -232,11 +232,24 @@ Important operational rule:
   the profile in draft mode until they are reviewed, or record an explicit
   acknowledgement for the latest snapshot when the current narrow
   device-bound workflow allows it.
-- The current repo manages Passwall2 configuration only. It does not
-  currently detect or upgrade router Passwall2, Xray, or sing-box package
-  versions from the OpenWISP admin.
+- The current repo manages Passwall2 configuration and also provides a
+  per-device admin action that queues OpenWISP SSH commands to refresh
+  router package status and to run ``opkg update`` plus ``opkg upgrade``
+  for installed Passwall2/Xray/sing-box package targets on that router.
+- The current admin surface can now manually refresh installed and
+  upgradable status for those fixed package targets on one router before
+  the upgrade action is requested, but it still does not provide automatic
+  version detection or fleet-wide package orchestration.
 
 .. include:: ../partials/updating-host-file.rst
+
+When ``SSL_CERT_MODE=SelfSigned`` is used for local browser testing, the
+nginx container generates an ``OpenWISP Dev Local CA`` root certificate
+plus SAN server certificates for the configured dashboard and API domains.
+Trust that root CA on the host OS before validating browser flows,
+otherwise dashboard charts, API fetches, and websocket notifications may
+fail with certificate authority errors even though the application stack
+itself is healthy.
 
 Building and Running Images
 ---------------------------

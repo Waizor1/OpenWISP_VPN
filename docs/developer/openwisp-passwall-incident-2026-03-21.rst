@@ -89,9 +89,9 @@ High-confidence inference based on the verified UI state and remediation:
 - The OpenWISP server had a PassWall2 profile bound to the device.
 - That profile generated PassWall2 configuration intended for
   ``/etc/config/passwall2``.
-- The generated config did not safely match the router's existing PassWall2
-  layout and resulted in duplicate anonymous ``global*`` style sections
-  instead of a clean update.
+- The generated config did not safely match the router's existing
+  PassWall2 layout and resulted in duplicate anonymous ``global*`` style
+  sections instead of a clean update.
 - Once these duplicate sections existed, PassWall behavior became unstable
   or broken.
 
@@ -110,33 +110,34 @@ As of the end of remediation on 2026-03-21:
 - The server-side ``Passwall2 profile`` for this router has been deleted.
 - The OpenWISP PassWall2 profiles list showed ``0 Passwall2 profiles``
   immediately after deletion.
-- ``Preview configuration`` on the device page showed the dialog
-  ``No configuration available.``
+- ``Preview configuration`` on the device page showed the dialog ``No
+  configuration available.``
 
 Repository Follow-up Status
 ---------------------------
 
-The incident history above remains accurate. Since the incident, the repository
-has added follow-up safeguards and regression coverage intended to reduce the
-chance of the same failure mode being reintroduced.
+The incident history above remains accurate. Since the incident, the
+repository has added follow-up safeguards and regression coverage intended
+to reduce the chance of the same failure mode being reintroduced.
 
 Implemented remediation in code and docs:
 
 - Passwall2 management defaults to draft-only until an operator explicitly
   enables ``staged`` or ``live`` publication.
-- Existing router UCI can be imported into draft mode before takeover, with an
-  imported baseline and takeover diff shown in the admin.
-- Duplicate imported managed singleton sections are preserved and block staged
-  or live management until resolved.
-- Live mode requires a staged transition first and an explicit confirmation in
-  the admin form.
-- Template detachment and deactivation handling now have automated regression
-  tests covering managed-device deactivation and delete flows.
+- Existing router UCI can be imported into draft mode before takeover,
+  with an imported baseline and takeover diff shown in the admin.
+- Duplicate imported managed singleton sections are preserved and block
+  staged or live management until resolved.
+- Live mode requires a staged transition first and an explicit
+  confirmation in the admin form.
+- Template detachment and deactivation handling now have automated
+  regression tests covering managed-device deactivation and delete flows.
 
 Still not fully remediated:
 
 - The current workflow is still admin-driven and does not yet provide
-  device-driven sync, automated conflict resolution, or automatic rollback.
+  device-driven sync, automated conflict resolution, or automatic
+  rollback.
 - The original browser-only cleanup path from the incident has not been
   revalidated here end-to-end against a live router in this document.
 
@@ -148,8 +149,8 @@ This is the most important practical conclusion for future agents:
 - In the current state, OpenWISP is not generating any configuration for
   the device, so the specific server-side mechanism that broke PassWall is
   no longer present.
-- Because the router-side OpenWISP agent is disabled, the server should not
-  currently push anything back to the router.
+- Because the router-side OpenWISP agent is disabled, the server should
+  not currently push anything back to the router.
 - The remaining risk is mainly accidental re-enablement of the OpenWISP
   agent or reintroduction of a PassWall2 profile or other generated config
   on the server.
@@ -157,8 +158,8 @@ This is the most important practical conclusion for future agents:
 Unresolved Problem
 ------------------
 
-The device record still exists in OpenWISP and could not be deleted through
-the browser UI.
+The device record still exists in OpenWISP and could not be deleted
+through the browser UI.
 
 Verified UI inconsistency:
 
@@ -174,10 +175,11 @@ PassWall2 profile has been removed and its preview config is empty.
 Status note for future readers:
 
 - This section describes the state observed during the incident itself.
-- It should not be read as a claim that the repository still lacks any fix.
-- Current repository tests now cover the deactivation/delete regression path,
-  but the exact browser-side scenario from the incident should still be
-  rechecked during future validation work.
+- It should not be read as a claim that the repository still lacks any
+  fix.
+- Current repository tests now cover the deactivation/delete regression
+  path, but the exact browser-side scenario from the incident should still
+  be rechecked during future validation work.
 
 Guardrails for Future Agents
 ----------------------------
@@ -208,5 +210,5 @@ If work resumes later, the safest sequence is:
 4. If management tests are resumed, capture the current PassWall state
    first and treat PassWall-related config as high-risk.
 5. Use the implementation roadmap in
-   ``docs/developer/passwall2-openwisp-implementation-plan.rst`` to separate
-   immediate safety validation from broader product work.
+   ``docs/developer/passwall2-openwisp-implementation-plan.rst`` to
+   separate immediate safety validation from broader product work.

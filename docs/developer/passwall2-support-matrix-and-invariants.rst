@@ -414,6 +414,69 @@ Admin-side text import of existing ``/etc/config/passwall2``
       ``test_import_view_shows_validation_errors_instead_of_500``, and
       ``test_invalid_import_fails_closed_without_replacing_existing_children``.
 
+Admin-triggered live router import of ``/etc/config/passwall2``
+    Status: ``partial`` for the current per-device SSH-backed fetch/import
+    workflow
+
+    Expectations:
+
+    - the current admin workflow can queue an OpenWISP
+      ``connection.Command(type="custom")`` record that reads
+      ``/etc/config/passwall2`` from one router through an enabled SSH
+      device connection;
+    - when that command succeeds, the plugin extracts the fetched UCI text
+      and feeds it into the same ``import_passwall2_uci()`` safety path
+      used by manual text import;
+    - successful fetch/import creates the usual append-only import
+      snapshot/history record and resets publication back to draft-only;
+    - failures stay per-device and reviewable through the linked command
+      output and readonly import-operation record;
+    - this is still not continuous sync, fleet polling, or automatic
+      bidirectional reconciliation.
+
+    Evidence:
+
+    - code: ``Passwall2RouterConfigImportOperation``,
+      ``create_passwall2_router_config_import_operation``,
+      ``process_passwall2_router_config_import_operation``, ``signals.py``
+      command post-save hook, and
+      ``Passwall2ProfileAdmin.import_live_uci_view``;
+    - tests: targeted regression coverage validates command creation,
+      missing-connection guards, duplicate in-progress blocking,
+      success/failure result processing, and the admin POST path.
+
+Superuser-only full raw UCI editor for one device draft
+    Status: ``supported`` for the current per-device admin round-trip
+    workflow
+
+    Expectations:
+
+    - the current admin workflow exposes a full unredacted
+      ``/etc/config/passwall2`` textarea for one device draft only;
+    - the editor is superuser-only because it may expose secrets and other
+      sensitive imported values;
+    - saving feeds the entire textarea back through
+      ``import_passwall2_uci()`` so the existing snapshot, reconcile,
+      diff, and staged/live safety gates remain in force;
+    - this path can preserve unsupported sections plus explicit omission
+      of renderer-provided static default sections for the current device
+      draft, but it is still not a claim of full structured Passwall2 or
+      LuCI parity.
+
+    Evidence:
+
+    - code: ``Passwall2ProfileAdmin.edit_full_uci_view``,
+      ``Passwall2FullConfigForm``, ``import_passwall2_uci()``,
+      ``renderers/uci.py``, and the raw-section suppression marker in
+      ``constants.py``;
+    - tests: ``test_profile_admin_exposes_full_uci_editor_control``,
+      ``test_full_uci_editor_view_prefills_rendered_config_for_superuser``,
+      ``test_full_uci_editor_view_requires_superuser``,
+      ``test_full_uci_editor_view_imports_full_config_into_draft``,
+      ``test_full_uci_editor_view_can_suppress_default_static_sections``,
+      and
+      ``test_full_uci_editor_view_shows_validation_errors_instead_of_500``.
+
 ``management_mode`` draft/staged/live publication path
     Status: ``supported`` on the current per-device admin workflow
 
@@ -437,25 +500,50 @@ Admin-side text import of existing ``/etc/config/passwall2``
       and
       ``test_live_mode_accepts_explicit_takeover_confirmation_after_staging``.
 
-Router package installation or upgrade of Passwall2/Xray/sing-box
-    Status: ``blocked``
+Router package status review or upgrade of Passwall2/Xray/sing-box
+    Status: ``supported`` for the current per-device plus explicit-list
+    admin-triggered ``opkg`` workflow
 
     Expectations:
 
-    - current repo evidence supports configuration management only;
-    - the current admin surface does not detect installed router package
-      versions for Passwall2/Xray/sing-box;
-    - the current admin surface does not trigger router package install or
-      upgrade actions for those components.
+    - current repo evidence includes per-device admin actions that create
+      append-only package-status snapshots and package-upgrade audits,
+      each linked to an underlying OpenWISP
+      ``connection.Command(type="custom")`` record;
+    - the status-refresh action runs ``opkg update`` and records installed
+      plus upgradable state for the fixed targets on one router so the
+      operator can review the latest result before requesting an upgrade;
+    - the router-side command runs ``opkg update`` and upgrades only the
+      installed fixed targets ``luci-app-passwall2``, ``passwall2``,
+      ``xray-core``, ``xray``, and ``sing-box``;
+    - the current admin changelist also exposes explicit-list batch jobs
+      and per-profile result records for selected-device status refreshes
+      and upgrades;
+    - explicit-list batch upgrade remains intentionally stricter than the
+      single-device button: it requires the latest status snapshot for
+      each selected profile to be successful, non-stale, and to report at
+      least one supported update before that profile can be queued;
+    - the current admin surface still does not provide background polling,
+      automatic version detection across the park, or autonomous
+      fleet-wide package policy.
 
     Evidence:
 
-    - code: no current service, admin action, or rollout path invokes
-      router package management; existing code manages rendered config,
-      import, staged/live publication, and narrow request/apply/rollout
-      records only;
-    - tests: no current regression test claims router package-management
-      support.
+    - code: ``Passwall2PackageStatusSnapshot``,
+      ``Passwall2PackageUpgradeOperation``, ``Passwall2PackageBatchJob``,
+      ``Passwall2PackageBatchResult``,
+      ``create_passwall2_package_status_snapshot``,
+      ``create_passwall2_package_upgrade_operation``,
+      ``create_passwall2_package_batch_job``,
+      ``Passwall2ProfileAdmin.refresh_package_status_view``,
+      ``Passwall2ProfileAdmin.upgrade_packages_now_view``, and changelist
+      batch actions integrate with the existing OpenWISP connection
+      command subsystem;
+    - tests: targeted regression coverage validates command creation,
+      package-status parsing, missing-connection guards, duplicate
+      in-progress blocking, append-only behavior, stale-status handling,
+      and both the per-device admin POST paths plus the explicit-list
+      batch admin actions.
 
 Imported-vs-rendered diff and takeover review
     Status: ``supported`` for the current admin takeover workflow
@@ -538,7 +626,16 @@ Import safety depth, conflict breadth, and raw precedence
       ``test_duplicate_imported_global_forwarding_sections_are_preserved_and_blocked``.
 
 ``device-driven import or sync from routers``
-    Status: ``blocked``
+    Status: ``partial`` for the current per-device admin-triggered fetch
+    only
+
+    Current limits:
+
+    - the repo now has a per-device admin-triggered SSH fetch/import path
+      for ``/etc/config/passwall2`` on one router at a time;
+    - the repo still does not have automatic polling, continuous
+      reconciliation, fleet fan-out, or realtime bidirectional sync
+      semantics.
 
 ``non-destructive reconcile with snapshot/history semantics``
     Status: ``partial``

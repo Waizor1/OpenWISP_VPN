@@ -39,7 +39,7 @@ General Startup Prompt
     13. docs/developer/passwall2-openwisp-implementation-plan.rst
 
     Then restate the current safe posture before doing any work:
-    - upstream base is docker-openwisp 24.11.2;
+    - upstream base is docker-openwisp 25.10.2;
     - custom Passwall2 work must stay in the plugin/customization layer;
     - the current safe publication boundary remains device-bound:
       Passwall2Profile -> get_passwall2_context() -> managed template;
@@ -69,7 +69,7 @@ Phase 0 Prompt - Documentation Sync
       support or safety.
 
     Mandatory guardrails:
-    - upstream base stays docker-openwisp 24.11.2;
+    - upstream base stays docker-openwisp 25.10.2;
     - custom work stays in the plugin/customization layer;
     - do not describe target architecture as already implemented;
     - do not weaken the device-bound publication boundary;
@@ -102,7 +102,7 @@ Phase 1 Prompt - Support Matrix and Invariants
     - make support claims, invariants, and blocked areas explicit and test-backed.
 
     Mandatory guardrails:
-    - upstream base stays docker-openwisp 24.11.2;
+    - upstream base stays docker-openwisp 25.10.2;
     - custom work stays in the plugin/customization layer;
     - preserve the device-bound publication boundary;
     - do not start centralized rollout, baseline materialization, or API surface
@@ -134,7 +134,7 @@ Phase 2 Prompt - Centralized Safety Services
       instead of relying on scattered admin-only enforcement.
 
     Mandatory guardrails:
-    - upstream base stays docker-openwisp 24.11.2;
+    - upstream base stays docker-openwisp 25.10.2;
     - custom work stays in the plugin/customization layer;
     - preserve the current device-bound publication boundary;
     - do not widen router impact, introduce bulk publication, or expose new API
@@ -170,7 +170,7 @@ Phase 3 Prompt - Import Snapshot/History and Non-Destructive Reconcile
       non-destructive reconcile semantics.
 
     Mandatory guardrails:
-    - upstream base stays docker-openwisp 24.11.2;
+    - upstream base stays docker-openwisp 25.10.2;
     - custom work stays in the plugin/customization layer;
     - preserve the device-bound publication boundary;
     - imported router state, secrets, and preserved raw UCI must remain
@@ -209,7 +209,7 @@ Phase 4 Prompt - Per-Device Native-Like UI Expansion
       existing device-bound review path.
 
     Mandatory guardrails:
-    - upstream base stays docker-openwisp 24.11.2;
+    - upstream base stays docker-openwisp 25.10.2;
     - custom work stays in the plugin/customization layer;
     - preserve Passwall2Profile -> get_passwall2_context() -> managed template as
       the last reviewable publication boundary;
@@ -246,7 +246,7 @@ Phase 5 Prompt - Baseline Materialization into Device Drafts
       without bypassing the current device-bound publication boundary.
 
     Mandatory guardrails:
-    - upstream base stays docker-openwisp 24.11.2;
+    - upstream base stays docker-openwisp 25.10.2;
     - custom work stays in the plugin/customization layer;
     - no direct live publication from a shared or baseline layer;
     - baseline defaults, cohort adjustments, device overrides, and preserved raw
@@ -298,7 +298,7 @@ Phase 6 Prompt - Rollout, Apply, Live, and Rollback Orchestration
       device-safe operational workflow.
 
     Mandatory guardrails:
-    - upstream base stays docker-openwisp 24.11.2;
+    - upstream base stays docker-openwisp 25.10.2;
     - custom work stays in the plugin/customization layer;
     - preserve the device-level publish gate even during rollout;
     - no fleet-wide live shortcut;

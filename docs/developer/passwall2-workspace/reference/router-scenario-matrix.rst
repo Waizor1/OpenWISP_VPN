@@ -18,9 +18,13 @@ Scope boundary
   halt / resume, and recovery-history capture;
 - current scope does not include fleet-wide live publication, rollback
   execution, or router-facing rollout APIs;
-- current scope also does not include router package management: the repo
-  does not currently upgrade Passwall2, Xray, or sing-box packages from
-  OpenWISP admin.
+- current scope also includes per-device admin-triggered router package
+  status refresh and upgrades through OpenWISP SSH custom commands for
+  installed fixed Passwall2/Xray/sing-box package targets;
+- current scope also includes explicit-list package batch refresh/upgrade
+  jobs from the profile changelist for selected device profiles;
+- current scope still does not include automatic stale-version detection,
+  background polling, or autonomous fleet package orchestration.
 
 Pre-flight evidence before router testing
 -----------------------------------------
@@ -111,6 +115,17 @@ Minimum scenario set
         history.
       - Recovery record ID, linked request/apply identifiers, and the
         operator note used for later manual recovery.
+    - - Explicit-list package status refresh and guarded upgrade batch
+      - Proves that selected-router package operations stay operator
+        triggered, reviewable, and fail closed per device.
+      - Batch refresh queues append-only status snapshots for each
+        selected profile, while batch upgrade queues only profiles whose
+        latest status snapshot is successful, non-stale, and reports a
+        supported update; blocked profiles remain recorded in per-profile
+        batch results.
+      - Batch job summary, at least one queued result, at least one
+        blocked result if applicable, and linked command output for the
+        selected routers.
     - - Delete / disable guardrails
       - Proves destructive admin actions still fail closed around active
         references.
@@ -132,8 +147,9 @@ Run the matrix in this order:
 5. explicit-list baseline materialization into drafts;
 6. explicit-list rollout execute / halt / resume;
 7. recovery / rollback-preparation evidence after staged apply;
-8. delete / disable guardrails;
-9. device-state blocked staged apply.
+8. explicit-list package status refresh and guarded upgrade batch;
+9. delete / disable guardrails;
+10. device-state blocked staged apply.
 
 Evidence threshold for stronger readiness wording
 -------------------------------------------------
@@ -157,6 +173,7 @@ Important boundary
 ------------------
 
 Even if every scenario above is green, that still does not justify claims
-that OpenWISP in this repo can remotely upgrade Passwall2, Xray, or
-sing-box packages. Package version management remains outside the current
-implemented surface.
+that OpenWISP in this repo provides automatic package lifecycle
+management. The implemented surface is limited to per-device and
+explicit-list operator-triggered ``opkg`` status-refresh and upgrade
+workflows for installed Passwall2/Xray/sing-box package targets.

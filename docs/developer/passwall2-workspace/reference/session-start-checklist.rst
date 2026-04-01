@@ -42,7 +42,7 @@ Safety confirmation
 
 Before proposing or starting work, confirm all of the following:
 
-- upstream base is still treated as Docker OpenWISP ``24.11.2`` plus a
+- upstream base is still treated as Docker OpenWISP ``25.10.2`` plus a
   separate plugin/customization overlay;
 - the safe publication boundary is still device-bound;
 - the requested task does not implicitly start baseline, rollout, or API

@@ -15,6 +15,28 @@ This file is the repo-specific operating guide for agents working in
   `requirements-test.txt`, `tests/runtests.py`, `tests/config.json`, and
   `plugins/python/openwisp_vpn_plugin/*.py`.
 
+## Authoritative sources
+
+- Treat GitHub as the engineering control plane for issues, PRs, reviews, and
+  CI behavior.
+- Treat the official OpenWISP docs site as the documentation source of truth
+  when local docs or copied links drift.
+- Treat live code, tests, and repository scripts as the implementation truth.
+- Treat PostgreSQL-backed runtime state as authoritative for data or migration
+  questions.
+
+## Discovery and conflict policy
+
+- Prefer AST-first discovery for symbol-aware work:
+  use `ast-index.exe` and the `context-scout` / `verification-guardrails`
+  skills before line grep when the task is about definitions, usages,
+  inheritance, imports, or impact analysis.
+- Use plain text search for docs, strings, configs, and non-indexed content.
+- Apply `code/tests > docs` whenever behavior described in docs conflicts with
+  actual code or tests.
+- If docs drift is found, mark it explicitly and update the docs before making
+  stronger claims based on them.
+
 ## Documentation and rule files
 
 - Root `AGENTS.md` was previously missing; this file now fills that gap.
@@ -63,6 +85,24 @@ This file is the repo-specific operating guide for agents working in
   - `./qa-format`
 - Run QA checks before committing:
   - `./run-qa-checks`
+
+## Verification ladder
+
+- Always choose the narrowest repo-native check that proves the touched path.
+- For plugin or Django domain logic:
+  - `docker compose exec dashboard python manage.py test openwisp_vpn_plugin`
+- For Selenium or admin/UI workflow changes:
+  - `python3 tests/runtests.py <TestSuite>.<TestCase>`
+  - or `make develop-pythontests` when wider end-to-end proof is needed
+- For repo-wide QA parity:
+  - `./run-qa-checks`
+- For Django settings or configuration changes:
+  - `docker compose exec dashboard python manage.py check`
+- For Docker or compose changes:
+  - `docker compose config`
+  - and `make compose-build` when build behavior is touched
+- Do not declare completion without at least one matching smoke test or
+  validator run, or an explicit blocker explaining why it could not run.
 
 ## Single-test and targeted test runs
 
@@ -161,6 +201,8 @@ This file is the repo-specific operating guide for agents working in
 
 - Developer guidance belongs under `docs/developer/` as `.rst`.
 - Keep operational and safety claims aligned with current code, and present differing local setup advice as context or caution rather than policy.
+- If local docs or templates contain stale OpenWISP URLs, update them to the
+  current canonical docs paths rather than preserving historical links.
 
 ## Passwall2 handoff and session continuity
 
@@ -182,3 +224,7 @@ This file is the repo-specific operating guide for agents working in
 - Do not assume you can run `python manage.py ...` from repo root.
 - When documenting commands, distinguish between commands that start services and commands that require services to already be running.
 - Prefer repository scripts and Make targets over ad hoc replacements when an equivalent repo command already exists.
+- Before risky edits, prefer symbol-aware discovery and identify the exact
+  verification command you will use before making the change.
+- If verification is weaker than the risk of the change, say that explicitly in
+  the final report.

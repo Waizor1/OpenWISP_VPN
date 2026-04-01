@@ -1,20 +1,22 @@
-import unittest
 import importlib
 import json
+import unittest
+from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
 import swapper
 from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.exceptions import ValidationError
-from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import RequestFactory, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
-
 from openwisp_controller.config.models import Config, Device, Template
 from openwisp_users.models import Organization
 
@@ -23,7 +25,9 @@ from .admin import (
     LATEST_IMPORT_CONFLICTS_CHANGED_ON_SAVE_CODE,
     LATEST_IMPORT_CONFLICTS_NO_LONGER_BLOCKING_ON_SAVE_CODE,
     LATEST_IMPORT_CONFLICTS_PERMISSION_DENIED_ON_SAVE_CODE,
+    Passwall2BaselineRevisionAdmin,
     Passwall2ProfileAdmin,
+    Passwall2ProfileApplyJobAdmin,
     Passwall2ProfileInline,
 )
 from .constants import (
@@ -31,34 +35,47 @@ from .constants import (
     MANAGEMENT_MODE_DISABLED,
     MANAGEMENT_MODE_LIVE,
     MANAGEMENT_MODE_STAGED,
+    OPENWISP_SSH_CONNECTOR,
     OPENWRT_BACKEND,
+    PASSWALL2_FULL_UCI_EDITOR_SOURCE,
+    PASSWALL2_PACKAGE_MANAGER_OPKG,
+    PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES,
+    PASSWALL2_ROUTER_CONFIG_IMPORT_SOURCE,
     PASSWALL2_STAGING_TEMPLATE_PATH,
     PASSWALL2_TEMPLATE_NAME,
     PASSWALL2_TEMPLATE_PATH,
+    SUPPRESS_DEFAULT_STATIC_SECTION_MARKER,
 )
 from .context import get_passwall2_context
 from .forms import Passwall2ProfileAdminForm, Passwall2SocksServiceAdminForm
 from .models import (
     Passwall2BaselineMaterializationAudit,
+    Passwall2BaselineRevision,
     Passwall2ImportSnapshot,
+    Passwall2Node,
+    Passwall2PackageBatchJob,
+    Passwall2PackageBatchResult,
+    Passwall2PackageStatusSnapshot,
+    Passwall2PackageUpgradeOperation,
+    Passwall2Profile,
     Passwall2ProfileApplyJob,
     Passwall2ProfileRecoveryRecord,
+    Passwall2ProfileRequest,
     Passwall2ProfileRolloutJob,
     Passwall2ProfileRolloutResult,
-    Passwall2ProfileRequest,
-    Passwall2BaselineRevision,
-    Passwall2Node,
-    Passwall2Profile,
+    Passwall2RouterConfigImportOperation,
     Passwall2SocksService,
     Passwall2Subscription,
 )
+from .monitoring_compat import cleanup_legacy_monitoring_state
 from .renderers import render_passwall2_profile
+from .runtime_compat import repair_legacy_radbatch_status_column
 from .safety import (
-    evaluate_import_conflicts,
-    evaluate_shared_baseline_eligibility,
     evaluate_config_refresh,
+    evaluate_import_conflicts,
     evaluate_management_mode_transition,
     evaluate_profile_publication_requirements,
+    evaluate_shared_baseline_eligibility,
     evaluate_template_binding,
     should_clear_deactivation_lock,
     should_lock_passwall2_sync,
@@ -66,9 +83,13 @@ from .safety import (
 from .services import (
     build_passwall2_profile_recovery_record_payload,
     create_and_execute_passwall2_profile_apply_job,
+    create_passwall2_package_batch_job,
+    create_passwall2_package_status_snapshot,
+    create_passwall2_package_upgrade_operation,
     create_passwall2_profile_apply_job,
     create_passwall2_profile_request,
     create_passwall2_profile_rollout_job,
+    create_passwall2_router_config_import_operation,
     execute_passwall2_profile_apply_job,
     execute_passwall2_profile_rollout_job,
     halt_passwall2_profile_rollout_job,
@@ -95,6 +116,12 @@ class Passwall2PluginTests(TransactionTestCase):
     def setUp(self):
         unique = uuid4().hex[:8]
         self.request_factory = RequestFactory()
+        self.command_model = swapper.load_model("connection", "Command")
+        self.device_connection_model = swapper.load_model(
+            "connection",
+            "DeviceConnection",
+        )
+        self.credentials_model = swapper.load_model("connection", "Credentials")
         self.organization = Organization.objects.create(
             name="Test Org",
             slug=f"test-org-{unique}",
@@ -178,6 +205,63 @@ class Passwall2PluginTests(TransactionTestCase):
         )
         return device, device.passwall2_profile
 
+    def _create_monitoring_metric(
+        self,
+        *,
+        configuration,
+        key,
+        field_name=None,
+        name=None,
+    ):
+        metric_model = swapper.load_model("monitoring", "Metric")
+        return metric_model.objects.create(
+            name=name or f"{configuration}-{uuid4().hex[:8]}",
+            key=key,
+            field_name=field_name or configuration,
+            configuration=configuration,
+            content_type=ContentType.objects.get_for_model(Device),
+            object_id=str(self.device.pk),
+            main_tags={},
+            extra_tags={},
+        )
+
+    def _patch_command_schedule(self):
+        return mock.patch.object(
+            self.command_model,
+            "_schedule_command",
+            autospec=True,
+        )
+
+    def _create_ssh_device_connection(
+        self,
+        device=None,
+        *,
+        management_ip="192.0.2.10",
+        enabled=True,
+        is_working=True,
+    ):
+        device = device or self.device
+        device.management_ip = management_ip
+        device.last_ip = None
+        device.save(update_fields=("management_ip", "last_ip"))
+        credentials = self.credentials_model.objects.create(
+            organization=device.organization,
+            name=f"SSH {device.name}",
+            connector=OPENWISP_SSH_CONNECTOR,
+            params={"username": "root", "password": "passw"},
+        )
+        update_strategy = self.device_connection_model._meta.get_field(
+            "update_strategy"
+        ).choices[0][0]
+        return self.device_connection_model.objects.create(
+            device=device,
+            credentials=credentials,
+            update_strategy=update_strategy,
+            enabled=enabled,
+            params={},
+            is_working=is_working,
+        )
+
     def _create_staged_apply_job(self, profile, *, remote_dns="1.1.1.1"):
         config = Config.objects.create(
             device=profile.device,
@@ -206,6 +290,73 @@ class Passwall2PluginTests(TransactionTestCase):
 
     def test_device_creation_creates_profile(self):
         self.assertIsInstance(self.profile, Passwall2Profile)
+
+    def test_cleanup_legacy_monitoring_state_removes_invalid_configs(self):
+        chart_model = swapper.load_model("monitoring", "Chart")
+        invalid_metric = self._create_monitoring_metric(
+            configuration="data_collected",
+            key="data_collected",
+            name="Legacy monitoring metric",
+        )
+        valid_metric = self._create_monitoring_metric(
+            configuration="cpu",
+            key="cpu",
+            name="CPU metric",
+        )
+        invalid_chart = chart_model.objects.create(
+            metric=valid_metric,
+            configuration="legacychart",
+        )
+        valid_chart = chart_model.objects.create(
+            metric=valid_metric,
+            configuration="cpu",
+        )
+
+        result = cleanup_legacy_monitoring_state()
+
+        self.assertEqual(result["invalid_metric_count"], 1)
+        self.assertEqual(result["invalid_chart_count"], 1)
+        self.assertFalse(
+            swapper.load_model("monitoring", "Metric")
+            .objects.filter(pk=invalid_metric.pk)
+            .exists()
+        )
+        self.assertTrue(
+            swapper.load_model("monitoring", "Metric")
+            .objects.filter(pk=valid_metric.pk)
+            .exists()
+        )
+        self.assertFalse(chart_model.objects.filter(pk=invalid_chart.pk).exists())
+        self.assertTrue(chart_model.objects.filter(pk=valid_chart.pk).exists())
+
+    def test_repair_legacy_radbatch_status_column_drops_schema_drift(self):
+        radius_batch_model = swapper.load_model("openwisp_radius", "RadiusBatch")
+        quoted_table_name = connection.ops.quote_name(radius_batch_model._meta.db_table)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'ALTER TABLE {quoted_table_name} '
+                'ADD COLUMN "status" varchar(16) NOT NULL DEFAULT %s',
+                ["legacy"],
+            )
+        try:
+            result = repair_legacy_radbatch_status_column()
+
+            self.assertTrue(result["dropped_status_column"])
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM information_schema.columns
+                    WHERE table_name = %s AND column_name = 'status'
+                    """,
+                    [radius_batch_model._meta.db_table],
+                )
+                self.assertEqual(cursor.fetchone()[0], 0)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f'ALTER TABLE {quoted_table_name} DROP COLUMN IF EXISTS "status"'
+                )
 
     def test_renderer_renders_global_nodes_and_subscriptions(self):
         node = Passwall2Node.objects.create(
@@ -3577,6 +3728,432 @@ config nodes 'firstnode'
         self.assertEqual(self.profile.recovery_records.count(), 0)
         self.assertFalse(Passwall2ProfileRecoveryRecord.objects.exists())
 
+    def test_create_package_upgrade_operation_creates_custom_connection_command(self):
+        admin_user = self._create_admin_user()
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule() as schedule_command:
+            result = create_passwall2_package_upgrade_operation(
+                self.profile,
+                requested_by=admin_user,
+            )
+
+        operation = result["operation"]
+        command = result["command"]
+        self.assertEqual(Passwall2PackageUpgradeOperation.objects.count(), 1)
+        self.assertEqual(operation.command_id, command.pk)
+        self.assertEqual(operation.profile_id, self.profile.pk)
+        self.assertEqual(operation.requested_by_id, admin_user.pk)
+        self.assertEqual(operation.package_manager, PASSWALL2_PACKAGE_MANAGER_OPKG)
+        self.assertEqual(
+            operation.target_packages,
+            list(PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES),
+        )
+        self.assertEqual(command.device_id, self.device.pk)
+        self.assertEqual(command.connection.device_id, self.device.pk)
+        self.assertEqual(command.type, "custom")
+        self.assertEqual(command.status, "in-progress")
+        self.assertEqual(command.input["command"], operation.command_text)
+        self.assertIn("luci-app-passwall2", operation.command_text)
+        self.assertIn("xray-core", operation.command_text)
+        self.assertIn("sing-box", operation.command_text)
+        self.assertIn("opkg upgrade $installed_packages", operation.command_text)
+        schedule_command.assert_called_once()
+
+    def test_create_package_status_snapshot_creates_custom_connection_command(self):
+        admin_user = self._create_admin_user()
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule() as schedule_command:
+            result = create_passwall2_package_status_snapshot(
+                self.profile,
+                requested_by=admin_user,
+            )
+
+        snapshot = result["snapshot"]
+        command = result["command"]
+        self.assertEqual(Passwall2PackageStatusSnapshot.objects.count(), 1)
+        self.assertEqual(snapshot.command_id, command.pk)
+        self.assertEqual(snapshot.profile_id, self.profile.pk)
+        self.assertEqual(snapshot.requested_by_id, admin_user.pk)
+        self.assertEqual(snapshot.package_manager, PASSWALL2_PACKAGE_MANAGER_OPKG)
+        self.assertEqual(
+            snapshot.target_packages,
+            list(PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES),
+        )
+        self.assertEqual(command.type, "custom")
+        self.assertEqual(command.status, "in-progress")
+        self.assertEqual(command.input["command"], snapshot.command_text)
+        self.assertIn("opkg list-upgradable", snapshot.command_text)
+        self.assertIn(
+            "UPGRADABLE|$pkg|$current_version|$new_version", snapshot.command_text
+        )
+        schedule_command.assert_called_once()
+
+    def test_create_router_config_import_operation_creates_custom_connection_command(
+        self,
+    ):
+        admin_user = self._create_admin_user()
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule() as schedule_command:
+            result = create_passwall2_router_config_import_operation(
+                self.profile,
+                requested_by=admin_user,
+            )
+
+        operation = result["operation"]
+        command = result["command"]
+        self.assertEqual(Passwall2RouterConfigImportOperation.objects.count(), 1)
+        self.assertEqual(operation.command_id, command.pk)
+        self.assertEqual(operation.profile_id, self.profile.pk)
+        self.assertEqual(operation.requested_by_id, admin_user.pk)
+        self.assertEqual(
+            operation.status, Passwall2RouterConfigImportOperation.STATUS_PENDING
+        )
+        self.assertEqual(operation.source_path, PASSWALL2_TEMPLATE_PATH)
+        self.assertEqual(command.type, "custom")
+        self.assertEqual(command.status, "in-progress")
+        self.assertEqual(command.input["command"], operation.command_text)
+        self.assertIn('cat "$SOURCE_PATH"', operation.command_text)
+        self.assertIn("BEGIN_MARKER", operation.command_text)
+        schedule_command.assert_called_once()
+
+    def test_router_config_import_operation_processes_successful_command_output(self):
+        uci_config = """config global
+\toption enabled '1'
+\toption node 'presentnode'
+
+config nodes 'presentnode'
+\toption remarks 'Present Node'
+\toption type 'Xray'
+\toption protocol 'vmess'
+\toption address 'present.example.com'
+\toption port '443'
+"""
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            operation = create_passwall2_router_config_import_operation(self.profile)[
+                "operation"
+            ]
+
+        operation.command.status = "success"
+        operation.command.output = "\n".join(
+            [
+                "header",
+                "__OPENWISP_PASSWALL2_BEGIN__",
+                uci_config.strip(),
+                "__OPENWISP_PASSWALL2_END__",
+                "footer",
+            ]
+        )
+        operation.command.save(update_fields=("status", "output"))
+
+        operation.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(
+            operation.status,
+            Passwall2RouterConfigImportOperation.STATUS_IMPORTED,
+        )
+        self.assertTrue(operation.processed_at)
+        self.assertIsNotNone(operation.import_snapshot_id)
+        self.assertEqual(
+            operation.import_snapshot.source,
+            PASSWALL2_ROUTER_CONFIG_IMPORT_SOURCE,
+        )
+        self.assertTrue(self.profile.enabled)
+        self.assertEqual(self.profile.main_node.uci_name, "presentnode")
+        self.assertEqual(self.profile.management_mode, MANAGEMENT_MODE_DISABLED)
+
+    def test_router_config_import_operation_fails_when_markers_are_missing(self):
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            operation = create_passwall2_router_config_import_operation(self.profile)[
+                "operation"
+            ]
+
+        operation.command.status = "success"
+        operation.command.output = "config global\n\toption enabled '1'\n"
+        operation.command.save(update_fields=("status", "output"))
+
+        operation.refresh_from_db()
+        self.assertEqual(
+            operation.status,
+            Passwall2RouterConfigImportOperation.STATUS_FAILED,
+        )
+        self.assertIn("expected Passwall2 config markers", operation.status_message)
+        self.assertIsNone(operation.import_snapshot_id)
+
+    def test_create_router_config_import_operation_requires_enabled_ssh_connection(
+        self,
+    ):
+        with self.assertRaisesMessage(
+            ValidationError,
+            "enabled SSH device connection",
+        ):
+            create_passwall2_router_config_import_operation(self.profile)
+
+        self.assertFalse(Passwall2RouterConfigImportOperation.objects.exists())
+
+    def test_create_router_config_import_operation_requires_reachable_management_address(
+        self,
+    ):
+        self._create_ssh_device_connection(management_ip=None)
+
+        with self.assertRaisesMessage(
+            ValidationError,
+            "management IP or fallback last IP",
+        ):
+            create_passwall2_router_config_import_operation(self.profile)
+
+        self.assertFalse(Passwall2RouterConfigImportOperation.objects.exists())
+
+    def test_create_router_config_import_operation_blocks_duplicate_in_progress_command(
+        self,
+    ):
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            first_result = create_passwall2_router_config_import_operation(self.profile)
+
+        self.assertEqual(first_result["command"].status, "in-progress")
+        with self.assertRaisesMessage(
+            ValidationError,
+            "already in progress",
+        ):
+            create_passwall2_router_config_import_operation(self.profile)
+
+        self.assertEqual(Passwall2RouterConfigImportOperation.objects.count(), 1)
+
+    def test_package_status_snapshot_parses_installed_and_upgradable_packages(self):
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            snapshot = create_passwall2_package_status_snapshot(self.profile)[
+                "snapshot"
+            ]
+
+        snapshot.command.status = "success"
+        snapshot.command.output = "\n".join(
+            [
+                "INSTALLED|luci-app-passwall2|25.100.1",
+                "UPGRADABLE|luci-app-passwall2|25.100.1|25.100.2",
+                "INSTALLED|xray-core|1.8.20",
+                "UPGRADABLE|xray-core|none|none",
+                "INSTALLED|sing-box|missing",
+                "UPGRADABLE|sing-box|none|none",
+            ]
+        )
+        snapshot.command.save(update_fields=("status", "output"))
+
+        self.assertEqual(
+            snapshot.installed_packages["luci-app-passwall2"],
+            "25.100.1",
+        )
+        self.assertEqual(snapshot.installed_packages["sing-box"], "missing")
+        self.assertEqual(
+            snapshot.upgradable_packages["luci-app-passwall2"],
+            {
+                "current_version": "25.100.1",
+                "new_version": "25.100.2",
+            },
+        )
+        self.assertEqual(snapshot.upgradable_package_names, ["luci-app-passwall2"])
+        self.assertTrue(snapshot.has_upgradable_packages)
+
+    def test_create_package_status_snapshot_requires_enabled_ssh_connection(self):
+        with self.assertRaisesMessage(
+            ValidationError,
+            "enabled SSH device connection",
+        ):
+            create_passwall2_package_status_snapshot(self.profile)
+
+        self.assertFalse(Passwall2PackageStatusSnapshot.objects.exists())
+
+    def test_create_package_status_snapshot_requires_reachable_management_address(
+        self,
+    ):
+        self._create_ssh_device_connection(management_ip=None)
+
+        with self.assertRaisesMessage(
+            ValidationError,
+            "management IP or fallback last IP",
+        ):
+            create_passwall2_package_status_snapshot(self.profile)
+
+        self.assertFalse(Passwall2PackageStatusSnapshot.objects.exists())
+
+    def test_create_package_status_snapshot_blocks_duplicate_in_progress_command(self):
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            first_result = create_passwall2_package_status_snapshot(self.profile)
+
+        self.assertEqual(first_result["command"].status, "in-progress")
+        with self.assertRaisesMessage(
+            ValidationError,
+            "already in progress",
+        ):
+            create_passwall2_package_status_snapshot(self.profile)
+
+        self.assertEqual(Passwall2PackageStatusSnapshot.objects.count(), 1)
+
+    def test_package_status_snapshot_records_are_append_only(self):
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            snapshot = create_passwall2_package_status_snapshot(self.profile)[
+                "snapshot"
+            ]
+
+        snapshot.command_text = "echo tampered"
+        with self.assertRaises(ValidationError) as error:
+            snapshot.save()
+
+        self.assertIn("append-only", str(error.exception))
+
+    def test_create_package_upgrade_operation_requires_enabled_ssh_connection(self):
+        with self.assertRaisesMessage(
+            ValidationError,
+            "enabled SSH device connection",
+        ):
+            create_passwall2_package_upgrade_operation(self.profile)
+
+        self.assertFalse(Passwall2PackageUpgradeOperation.objects.exists())
+
+    def test_create_package_upgrade_operation_requires_reachable_management_address(
+        self,
+    ):
+        self._create_ssh_device_connection(management_ip=None)
+
+        with self.assertRaisesMessage(
+            ValidationError,
+            "management IP or fallback last IP",
+        ):
+            create_passwall2_package_upgrade_operation(self.profile)
+
+        self.assertFalse(Passwall2PackageUpgradeOperation.objects.exists())
+
+    def test_create_package_upgrade_operation_blocks_duplicate_in_progress_command(
+        self,
+    ):
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            first_result = create_passwall2_package_upgrade_operation(self.profile)
+
+        self.assertEqual(first_result["command"].status, "in-progress")
+        with self.assertRaisesMessage(
+            ValidationError,
+            "already in progress",
+        ):
+            create_passwall2_package_upgrade_operation(self.profile)
+
+        self.assertEqual(Passwall2PackageUpgradeOperation.objects.count(), 1)
+
+    def test_package_upgrade_operation_records_are_append_only(self):
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            operation = create_passwall2_package_upgrade_operation(self.profile)[
+                "operation"
+            ]
+
+        operation.command_text = "echo tampered"
+        with self.assertRaises(ValidationError) as error:
+            operation.save()
+
+        self.assertIn("append-only", str(error.exception))
+
+    def test_create_package_batch_job_queues_status_refreshes_for_explicit_profiles(
+        self,
+    ):
+        admin_user = self._create_admin_user()
+        _, second_profile = self._create_device_with_profile("package-batch-router")
+        self._create_ssh_device_connection()
+        self._create_ssh_device_connection(
+            device=second_profile.device,
+            management_ip="192.0.2.11",
+        )
+
+        with self._patch_command_schedule():
+            result = create_passwall2_package_batch_job(
+                [self.profile, second_profile],
+                operation_type=Passwall2PackageBatchJob.OPERATION_TYPE_STATUS_REFRESH,
+                requested_by=admin_user,
+            )
+
+        batch_job = result["batch_job"]
+        first_result, second_result = batch_job.results.order_by("position")
+        self.assertEqual(batch_job.requested_by_id, admin_user.pk)
+        self.assertEqual(batch_job.status, Passwall2PackageBatchJob.STATUS_QUEUED)
+        self.assertEqual(batch_job.status_context["queued_count"], 2)
+        self.assertEqual(batch_job.status_context["blocked_count"], 0)
+        self.assertEqual(batch_job.results.count(), 2)
+        self.assertEqual(first_result.status, Passwall2PackageBatchResult.STATUS_QUEUED)
+        self.assertEqual(
+            second_result.status,
+            Passwall2PackageBatchResult.STATUS_QUEUED,
+        )
+        self.assertIsNotNone(first_result.status_snapshot_id)
+        self.assertEqual(second_result.status_snapshot.profile_id, second_profile.pk)
+        self.assertEqual(Passwall2PackageStatusSnapshot.objects.count(), 2)
+
+    def test_create_package_batch_job_partially_queues_upgrades_only_for_fresh_updates(
+        self,
+    ):
+        admin_user = self._create_admin_user()
+        _, second_profile = self._create_device_with_profile("package-upgrade-router")
+        self._create_ssh_device_connection()
+        self._create_ssh_device_connection(
+            device=second_profile.device,
+            management_ip="192.0.2.12",
+        )
+
+        with self._patch_command_schedule():
+            snapshot = create_passwall2_package_status_snapshot(
+                self.profile,
+                requested_by=admin_user,
+            )["snapshot"]
+        snapshot.command.status = "success"
+        snapshot.command.output = "\n".join(
+            [
+                "INSTALLED|luci-app-passwall2|25.100.1",
+                "UPGRADABLE|luci-app-passwall2|25.100.1|25.100.2",
+                "INSTALLED|xray-core|1.8.20",
+                "UPGRADABLE|xray-core|none|none",
+                "INSTALLED|sing-box|1.11.0",
+                "UPGRADABLE|sing-box|none|none",
+            ]
+        )
+        snapshot.command.save(update_fields=("status", "output"))
+
+        with self._patch_command_schedule():
+            result = create_passwall2_package_batch_job(
+                [self.profile, second_profile],
+                operation_type=Passwall2PackageBatchJob.OPERATION_TYPE_UPGRADE,
+                requested_by=admin_user,
+            )
+
+        batch_job = result["batch_job"]
+        first_result, second_result = batch_job.results.order_by("position")
+        self.assertEqual(batch_job.status, Passwall2PackageBatchJob.STATUS_PARTIAL)
+        self.assertEqual(batch_job.status_context["queued_count"], 1)
+        self.assertEqual(batch_job.status_context["blocked_count"], 1)
+        self.assertEqual(first_result.status, Passwall2PackageBatchResult.STATUS_QUEUED)
+        self.assertIsNotNone(first_result.upgrade_operation_id)
+        self.assertEqual(
+            second_result.status,
+            Passwall2PackageBatchResult.STATUS_BLOCKED,
+        )
+        self.assertIn(
+            "Refresh router package status first",
+            second_result.status_message,
+        )
+        self.assertEqual(Passwall2PackageUpgradeOperation.objects.count(), 1)
+
     def test_rollout_executes_only_explicit_apply_jobs_stops_on_first_block_and_resumes(
         self,
     ):
@@ -4340,6 +4917,618 @@ config nodes 'secret_node'
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("Invalid option/list line", response.content.decode())
+
+    def test_profile_admin_exposes_narrow_m6_controls(self):
+        controls = str(
+            Passwall2ProfileAdmin(
+                Passwall2Profile,
+                admin.site,
+            ).request_controls(self.profile)
+        )
+
+        self.assertIn("Record staged request", controls)
+        self.assertIn("Record live request", controls)
+        self.assertIn("Apply staged now", controls)
+
+    def test_profile_admin_exposes_package_upgrade_control(self):
+        controls = str(
+            Passwall2ProfileAdmin(
+                Passwall2Profile,
+                admin.site,
+            ).package_upgrade_controls(self.profile)
+        )
+
+        self.assertIn("Upgrade router packages", controls)
+        self.assertIn("Refresh router package status", controls)
+
+    def test_profile_admin_exposes_full_uci_editor_control(self):
+        controls = str(
+            Passwall2ProfileAdmin(
+                Passwall2Profile,
+                admin.site,
+            ).import_link(self.profile)
+        )
+
+        self.assertIn("Open full UCI editor", controls)
+        self.assertIn("Fetch live UCI from router", controls)
+
+    def test_record_staged_request_view_creates_request_record(self):
+        config = Config.objects.create(
+            device=self.device,
+            backend=OPENWRT_BACKEND,
+            config={},
+        )
+        config.set_status_applied()
+        node = Passwall2Node.objects.create(
+            profile=self.profile,
+            name="Admin Requested Stage Node",
+            client_type="Xray",
+            protocol="vmess",
+            address="admin-stage-request.example.com",
+            port=443,
+        )
+        self.profile.main_node = node
+        self.profile.enabled = True
+        self.profile.management_mode = MANAGEMENT_MODE_DISABLED
+        self.profile.save()
+
+        admin_user = self._create_admin_user()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_record_staged_request",
+                args=[self.profile.pk],
+            )
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+
+        response = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        ).record_staged_request_view(request, str(self.profile.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.url,
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_change",
+                args=[self.profile.pk],
+            ),
+        )
+        request_record = self.profile.request_records.get()
+        self.assertEqual(request_record.status, Passwall2ProfileRequest.STATUS_ACCEPTED)
+        self.assertEqual(request_record.request_type, MANAGEMENT_MODE_STAGED)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.management_mode, MANAGEMENT_MODE_DISABLED)
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("Recorded staged request", stored_messages[0])
+
+    def test_apply_staged_now_view_executes_staged_path(self):
+        config = Config.objects.create(
+            device=self.device,
+            backend=OPENWRT_BACKEND,
+            config={},
+        )
+        config.set_status_applied()
+        node = Passwall2Node.objects.create(
+            profile=self.profile,
+            name="Admin Apply Node",
+            client_type="Xray",
+            protocol="vmess",
+            address="admin-apply.example.com",
+            port=443,
+        )
+        self.profile.main_node = node
+        self.profile.enabled = True
+        self.profile.management_mode = MANAGEMENT_MODE_DISABLED
+        self.profile.save()
+
+        admin_user = self._create_admin_user()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_apply_staged_now",
+                args=[self.profile.pk],
+            )
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+
+        response = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        ).apply_staged_now_view(request, str(self.profile.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.profile.refresh_from_db()
+        config.refresh_from_db()
+        request_record = self.profile.request_records.get()
+        apply_job = request_record.apply_job
+        self.assertEqual(request_record.status, Passwall2ProfileRequest.STATUS_ACCEPTED)
+        self.assertEqual(apply_job.status, Passwall2ProfileApplyJob.STATUS_APPLIED)
+        self.assertEqual(self.profile.management_mode, MANAGEMENT_MODE_STAGED)
+        self.assertEqual(self.profile.recovery_records.count(), 1)
+        self.assertEqual(config.status, "modified")
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("Staged apply completed", stored_messages[0])
+
+    def test_upgrade_packages_now_view_creates_package_upgrade_operation(self):
+        admin_user = self._create_admin_user()
+        self._create_ssh_device_connection()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_upgrade_packages_now",
+                args=[self.profile.pk],
+            )
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+
+        with self._patch_command_schedule():
+            response = Passwall2ProfileAdmin(
+                Passwall2Profile,
+                admin.site,
+            ).upgrade_packages_now_view(request, str(self.profile.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.url,
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_change",
+                args=[self.profile.pk],
+            ),
+        )
+        operation = self.profile.package_upgrade_operations.get()
+        self.assertEqual(operation.requested_by_id, admin_user.pk)
+        self.assertEqual(operation.command.type, "custom")
+        self.assertEqual(operation.command.status, "in-progress")
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("Queued router package upgrade", stored_messages[0])
+
+    def test_refresh_package_status_view_creates_package_status_snapshot(self):
+        admin_user = self._create_admin_user()
+        self._create_ssh_device_connection()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_refresh_package_status",
+                args=[self.profile.pk],
+            )
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+
+        with self._patch_command_schedule():
+            response = Passwall2ProfileAdmin(
+                Passwall2Profile,
+                admin.site,
+            ).refresh_package_status_view(request, str(self.profile.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.url,
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_change",
+                args=[self.profile.pk],
+            ),
+        )
+        snapshot = self.profile.package_status_snapshots.get()
+        self.assertEqual(snapshot.requested_by_id, admin_user.pk)
+        self.assertEqual(snapshot.command.type, "custom")
+        self.assertEqual(snapshot.command.status, "in-progress")
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("Queued router package status refresh", stored_messages[0])
+
+    def test_import_live_uci_view_creates_router_config_import_operation(self):
+        admin_user = self._create_admin_user()
+        self._create_ssh_device_connection()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_import_live_uci",
+                args=[self.profile.pk],
+            )
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+
+        with self._patch_command_schedule():
+            response = Passwall2ProfileAdmin(
+                Passwall2Profile,
+                admin.site,
+            ).import_live_uci_view(request, str(self.profile.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.url,
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_change",
+                args=[self.profile.pk],
+            ),
+        )
+        operation = self.profile.router_config_import_operations.get()
+        self.assertEqual(operation.requested_by_id, admin_user.pk)
+        self.assertEqual(operation.command.type, "custom")
+        self.assertEqual(operation.command.status, "in-progress")
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("Queued live router Passwall2 import", stored_messages[0])
+
+    def test_full_uci_editor_view_prefills_rendered_config_for_superuser(self):
+        admin_user = self._create_admin_user()
+        node = Passwall2Node.objects.create(
+            profile=self.profile,
+            name="Full Editor Node",
+            client_type="Xray",
+            protocol="vmess",
+            address="full-editor.example.com",
+            port=443,
+            extra_options={"uuid": "11111111-1111-1111-1111-111111111111"},
+        )
+        self.profile.main_node = node
+        self.profile.enabled = True
+        self.profile.save()
+        request = self.request_factory.get(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_edit_full_uci",
+                args=[self.profile.pk],
+            )
+        )
+        request.user = admin_user
+
+        response = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        ).edit_full_uci_view(request, str(self.profile.pk))
+        response.render()
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("Review or edit full Passwall2 config", content)
+        self.assertIn("config nodes", content)
+        self.assertIn("full-editor.example.com", content)
+        self.assertIn("11111111-1111-1111-1111-111111111111", content)
+
+    def test_full_uci_editor_view_requires_superuser(self):
+        staff_user = self._create_admin_user(superuser=False)
+        request = self.request_factory.get(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_edit_full_uci",
+                args=[self.profile.pk],
+            )
+        )
+        request.user = staff_user
+        self._attach_messages(request)
+
+        response = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        ).edit_full_uci_view(request, str(self.profile.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.url,
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_change",
+                args=[self.profile.pk],
+            ),
+        )
+        self.assertEqual(self.profile.import_snapshots.count(), 0)
+
+    def test_full_uci_editor_view_imports_full_config_into_draft(self):
+        admin_user = self._create_admin_user()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_edit_full_uci",
+                args=[self.profile.pk],
+            ),
+            data={
+                "uci_config": """config global
+\toption enabled '1'
+\toption node 'fullnode'
+
+config nodes 'fullnode'
+\toption remarks 'Full Node'
+\toption type 'Xray'
+\toption protocol 'vmess'
+\toption address 'full-node.example.com'
+\toption port '443'
+
+config global_rules
+\toption geoip_update '0'
+"""
+            },
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+
+        response = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        ).edit_full_uci_view(request, str(self.profile.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.profile.refresh_from_db()
+        self.assertEqual(
+            self.profile.latest_import_snapshot.source, PASSWALL2_FULL_UCI_EDITOR_SOURCE
+        )
+        self.assertTrue(
+            any(
+                section["type"] == "global_rules"
+                for section in self.profile.raw_sections
+            )
+        )
+        self.assertEqual(self.profile.main_node.uci_name, "fullnode")
+        self.assertIn("config global_rules", self.profile.rendered_config)
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn(
+            "Full Passwall2 config imported into draft mode", stored_messages[0]
+        )
+
+    def test_full_uci_editor_view_can_suppress_default_static_sections(self):
+        admin_user = self._create_admin_user()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_edit_full_uci",
+                args=[self.profile.pk],
+            ),
+            data={
+                "uci_config": """config global
+\toption enabled '0'
+"""
+            },
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+
+        response = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        ).edit_full_uci_view(request, str(self.profile.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.profile.refresh_from_db()
+        global_rules_marker = next(
+            section
+            for section in self.profile.raw_sections
+            if section["type"] == "global_rules"
+        )
+        self.assertTrue(global_rules_marker[SUPPRESS_DEFAULT_STATIC_SECTION_MARKER])
+        self.assertNotIn("config global_rules", self.profile.rendered_config)
+
+    def test_full_uci_editor_view_shows_validation_errors_instead_of_500(self):
+        admin_user = self._create_admin_user()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profile_edit_full_uci",
+                args=[self.profile.pk],
+            ),
+            data={"uci_config": "config global\n\toption enabled"},
+        )
+        request.user = admin_user
+
+        response = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        ).edit_full_uci_view(request, str(self.profile.pk))
+        response.render()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Invalid option/list line", response.content.decode())
+
+    def test_profile_admin_action_queues_package_status_batch_job(self):
+        _, second_profile = self._create_device_with_profile("package-admin-router")
+        admin_user = self._create_admin_user()
+        self._create_ssh_device_connection()
+        self._create_ssh_device_connection(
+            device=second_profile.device,
+            management_ip="192.0.2.13",
+        )
+        request = self.request_factory.post(
+            "/admin/openwisp_vpn_plugin/passwall2profile/"
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+        model_admin = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        )
+
+        with self._patch_command_schedule():
+            response = model_admin.queue_package_status_refresh_for_selected_profiles(
+                request,
+                Passwall2Profile.objects.filter(
+                    pk__in=[self.profile.pk, second_profile.pk]
+                ).order_by("pk"),
+            )
+
+        batch_job = Passwall2PackageBatchJob.objects.get()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(batch_job.results.count(), 2)
+        self.assertEqual(
+            response.url,
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2packagebatchjob_change",
+                args=[batch_job.pk],
+            ),
+        )
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("2 queued, 0 blocked, 0 errors", stored_messages[0])
+
+    def test_profile_admin_action_queues_package_upgrade_batch_job_partially(self):
+        _, second_profile = self._create_device_with_profile(
+            "package-upgrade-admin-router"
+        )
+        admin_user = self._create_admin_user()
+        self._create_ssh_device_connection()
+        self._create_ssh_device_connection(
+            device=second_profile.device,
+            management_ip="192.0.2.14",
+        )
+        with self._patch_command_schedule():
+            snapshot = create_passwall2_package_status_snapshot(
+                self.profile,
+                requested_by=admin_user,
+            )["snapshot"]
+        snapshot.command.status = "success"
+        snapshot.command.output = "\n".join(
+            [
+                "INSTALLED|luci-app-passwall2|25.100.1",
+                "UPGRADABLE|luci-app-passwall2|25.100.1|25.100.2",
+                "INSTALLED|xray-core|1.8.20",
+                "UPGRADABLE|xray-core|none|none",
+                "INSTALLED|sing-box|1.11.0",
+                "UPGRADABLE|sing-box|none|none",
+            ]
+        )
+        snapshot.command.save(update_fields=("status", "output"))
+        request = self.request_factory.post(
+            "/admin/openwisp_vpn_plugin/passwall2profile/"
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+        model_admin = Passwall2ProfileAdmin(
+            Passwall2Profile,
+            admin.site,
+        )
+
+        with self._patch_command_schedule():
+            response = model_admin.queue_package_upgrade_for_selected_profiles(
+                request,
+                Passwall2Profile.objects.filter(
+                    pk__in=[self.profile.pk, second_profile.pk]
+                ).order_by("pk"),
+            )
+
+        batch_job = Passwall2PackageBatchJob.objects.get(
+            operation_type=Passwall2PackageBatchJob.OPERATION_TYPE_UPGRADE
+        )
+        queued_result = batch_job.results.get(profile=self.profile)
+        blocked_result = batch_job.results.get(profile=second_profile)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(batch_job.status, Passwall2PackageBatchJob.STATUS_PARTIAL)
+        self.assertEqual(
+            queued_result.status,
+            Passwall2PackageBatchResult.STATUS_QUEUED,
+        )
+        self.assertIsNotNone(queued_result.upgrade_operation_id)
+        self.assertEqual(
+            blocked_result.status,
+            Passwall2PackageBatchResult.STATUS_BLOCKED,
+        )
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("1 queued, 1 blocked, 0 errors", stored_messages[0])
+
+    def test_profile_admin_latest_package_fleet_summary_marks_stale_status(self):
+        self._create_ssh_device_connection()
+
+        with self._patch_command_schedule():
+            snapshot = create_passwall2_package_status_snapshot(self.profile)[
+                "snapshot"
+            ]
+        snapshot.command.status = "success"
+        snapshot.command.output = "\n".join(
+            [
+                "INSTALLED|luci-app-passwall2|25.100.1",
+                "UPGRADABLE|luci-app-passwall2|none|none",
+                "INSTALLED|xray-core|1.8.20",
+                "UPGRADABLE|xray-core|none|none",
+                "INSTALLED|sing-box|1.11.0",
+                "UPGRADABLE|sing-box|none|none",
+            ]
+        )
+        snapshot.command.save(update_fields=("status", "output"))
+        stale_created = timezone.now() - timedelta(hours=25)
+        Passwall2PackageStatusSnapshot.objects.filter(pk=snapshot.pk).update(
+            created=stale_created
+        )
+        snapshot.refresh_from_db()
+
+        summary = str(
+            Passwall2ProfileAdmin(
+                Passwall2Profile,
+                admin.site,
+            ).latest_package_fleet_summary(self.profile)
+        )
+
+        self.assertIn("stale", summary)
+        self.assertIn("pw2=25.100.1", summary)
+
+    def test_baseline_revision_admin_materialize_view_materializes_selected_profiles(
+        self,
+    ):
+        baseline_revision = Passwall2BaselineRevision.objects.create(
+            name="Admin baseline",
+            target_scope=Passwall2BaselineRevision.TARGET_SCOPE_GLOBAL,
+            auto_detection_time="ping",
+            show_node_info=True,
+            packet_steering=True,
+            accept_icmp=True,
+        )
+        admin_user = self._create_admin_user()
+        request = self.request_factory.post(
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2baselinerevision_materialize",
+                args=[baseline_revision.pk],
+            ),
+            data={"target_profiles": [str(self.profile.pk)]},
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+
+        response = Passwall2BaselineRevisionAdmin(
+            Passwall2BaselineRevision,
+            admin.site,
+        ).materialize_view(request, str(baseline_revision.pk))
+
+        self.assertEqual(response.status_code, 302)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.auto_detection_time, "ping")
+        self.assertTrue(self.profile.show_node_info)
+        self.assertTrue(self.profile.packet_steering)
+        self.assertTrue(self.profile.accept_icmp)
+        self.assertEqual(
+            self.profile.baseline_materialization_audits.count(),
+            1,
+        )
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("1 materialized, 0 blocked", stored_messages[0])
+
+    def test_apply_job_admin_action_creates_rollout_job_from_selected_apply_jobs(self):
+        _, second_profile = self._create_device_with_profile("rollout-admin-router")
+        first_apply_job = self._create_staged_apply_job(
+            self.profile, remote_dns="1.1.1.1"
+        )
+        second_apply_job = self._create_staged_apply_job(
+            second_profile,
+            remote_dns="8.8.8.8",
+        )
+        admin_user = self._create_admin_user()
+        request = self.request_factory.post(
+            "/admin/openwisp_vpn_plugin/passwall2profileapplyjob/"
+        )
+        request.user = admin_user
+        self._attach_messages(request)
+        model_admin = Passwall2ProfileApplyJobAdmin(
+            Passwall2ProfileApplyJob,
+            admin.site,
+        )
+
+        response = model_admin.create_rollout_job_from_selected_apply_jobs(
+            request,
+            Passwall2ProfileApplyJob.objects.filter(
+                pk__in=[first_apply_job.pk, second_apply_job.pk]
+            ).order_by("pk"),
+        )
+
+        rollout_job = Passwall2ProfileRolloutJob.objects.get()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(rollout_job.results.count(), 2)
+        self.assertEqual(
+            response.url,
+            reverse(
+                "admin:openwisp_vpn_plugin_passwall2profilerolloutjob_change",
+                args=[rollout_job.pk],
+            ),
+        )
+        stored_messages = [str(message) for message in get_messages(request)]
+        self.assertIn("Created rollout job", stored_messages[0])
 
     def test_invalid_import_fails_closed_without_replacing_existing_children(self):
         existing_node = Passwall2Node.objects.create(

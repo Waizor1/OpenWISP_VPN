@@ -1,6 +1,6 @@
-from django.db import migrations, models
 import django.db.models.deletion
 import swapper
+from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
@@ -51,13 +51,20 @@ class Migration(migrations.Migration):
                     'access_mode',
                     models.CharField(
                         blank=True,
-                        choices=[('', 'Auto'), ('direct', 'Direct'), ('proxy', 'Proxy')],
+                        choices=[
+                            ('', 'Auto'),
+                            ('direct', 'Direct'),
+                            ('proxy', 'Proxy'),
+                        ],
                         default='',
                         help_text='How the router should fetch the subscription URL.',
                         max_length=16,
                     ),
                 ),
-                ('user_agent', models.CharField(blank=True, default='passwall2', max_length=255)),
+                (
+                    'user_agent',
+                    models.CharField(blank=True, default='passwall2', max_length=255),
+                ),
                 (
                     'last_sync_status',
                     models.CharField(

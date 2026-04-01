@@ -2,36 +2,51 @@ import hashlib
 from collections import defaultdict
 from uuid import uuid4
 
+import swapper
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from .constants import (
+    DEFAULT_STATIC_SECTIONS,
     MANAGEMENT_MODE_DISABLED,
     MANAGEMENT_MODE_LIVE,
     MANAGEMENT_MODE_STAGED,
+    OPENWISP_SSH_CONNECTOR,
     OPENWRT_BACKEND,
+    PASSWALL2_PACKAGE_MANAGER_OPKG,
+    PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES,
+    PASSWALL2_ROUTER_CONFIG_FETCH_BEGIN_MARKER,
+    PASSWALL2_ROUTER_CONFIG_FETCH_END_MARKER,
+    PASSWALL2_ROUTER_CONFIG_IMPORT_SOURCE,
+    PASSWALL2_TEMPLATE_PATH,
+    SUPPRESS_DEFAULT_STATIC_SECTION_MARKER,
 )
 from .models import (
     Passwall2BaselineMaterializationAudit,
     Passwall2ImportSnapshot,
     Passwall2Node,
+    Passwall2PackageBatchJob,
+    Passwall2PackageBatchResult,
+    Passwall2PackageStatusSnapshot,
+    Passwall2PackageUpgradeOperation,
     Passwall2Profile,
     Passwall2ProfileApplyJob,
     Passwall2ProfileRecoveryRecord,
+    Passwall2ProfileRequest,
     Passwall2ProfileRolloutJob,
     Passwall2ProfileRolloutResult,
-    Passwall2ProfileRequest,
+    Passwall2RouterConfigImportOperation,
     Passwall2SocksService,
     Passwall2Subscription,
 )
 from .parsers import parse_passwall2_uci
 from .safety import (
+    LIVE_CONFIRMATION_REQUIRED_MESSAGE,
     MANAGED_SINGLETON_FALLBACK_MARKER,
     NOTICE_LEVEL_BLOCKED,
     NOTICE_LEVEL_WARNING,
-    LIVE_CONFIRMATION_REQUIRED_MESSAGE,
     build_import_conflict_record,
     build_safety_notice,
     evaluate_baseline_target_scope,
@@ -115,6 +130,8 @@ BASELINE_MATERIALIZED_FIELDS = [
     "packet_steering",
     "accept_icmp",
 ]
+ConnectionCommand = swapper.load_model("connection", "Command")
+DeviceConnection = swapper.load_model("connection", "DeviceConnection")
 
 
 def create_passwall2_profile_request(
@@ -322,6 +339,354 @@ def create_and_execute_passwall2_profile_apply_job(
         **request_result,
         **apply_job_result,
         **execution_result,
+    }
+
+
+def create_passwall2_router_config_import_operation(profile, *, requested_by=None):
+    profile = _require_saved_profile_instance(profile)
+    command_text = _build_passwall2_router_config_import_command(
+        PASSWALL2_TEMPLATE_PATH
+    )
+
+    with transaction.atomic():
+        profile = _lock_profile_for_update(profile)
+        active_operation = (
+            Passwall2RouterConfigImportOperation.objects.select_related("command")
+            .filter(profile=profile, command__status="in-progress")
+            .order_by("-created", "-pk")
+            .first()
+        )
+        if active_operation is not None:
+            raise ValidationError(
+                _(
+                    "A live router Passwall2 import is already in progress for this device profile."
+                )
+            )
+
+        device_connection = _get_passwall2_router_ssh_device_connection(profile.device)
+        command = ConnectionCommand.objects.create(
+            device=profile.device,
+            connection=device_connection,
+            type="custom",
+            input={"command": command_text},
+        )
+        operation = Passwall2RouterConfigImportOperation.objects.create(
+            profile=profile,
+            command=command,
+            requested_by=requested_by,
+            source_path=PASSWALL2_TEMPLATE_PATH,
+            command_text=command_text,
+        )
+    return {
+        "operation": operation,
+        "command": command,
+        "device_connection": device_connection,
+    }
+
+
+def process_passwall2_router_config_import_operation(operation):
+    with transaction.atomic():
+        operation = _lock_router_config_import_operation(operation)
+        if operation.status != Passwall2RouterConfigImportOperation.STATUS_PENDING:
+            return {
+                "operation": operation,
+                "processed": False,
+                "snapshot": operation.import_snapshot,
+            }
+        if operation.command_status == "in-progress":
+            return {
+                "operation": operation,
+                "processed": False,
+                "snapshot": None,
+            }
+        if operation.command_status != "success":
+            operation.status = Passwall2RouterConfigImportOperation.STATUS_FAILED
+            operation.status_message = _(
+                "Router config fetch command failed. Review the linked command output for details."
+            )
+            operation.processed_at = timezone.now()
+            operation.save(
+                update_fields=(
+                    "status",
+                    "status_message",
+                    "processed_at",
+                )
+            )
+            return {
+                "operation": operation,
+                "processed": True,
+                "snapshot": None,
+            }
+
+        try:
+            uci_text = _extract_passwall2_router_config_from_command_output(
+                operation.command_output
+            )
+            import_result = import_passwall2_uci(
+                operation.profile,
+                uci_text,
+                imported_by=operation.requested_by,
+                source=PASSWALL2_ROUTER_CONFIG_IMPORT_SOURCE,
+                preserve_default_static_absence=True,
+            )
+        except ValidationError as error:
+            operation.status = Passwall2RouterConfigImportOperation.STATUS_FAILED
+            operation.status_message = _format_validation_error_messages(error)
+            operation.processed_at = timezone.now()
+            operation.save(
+                update_fields=(
+                    "status",
+                    "status_message",
+                    "processed_at",
+                )
+            )
+            return {
+                "operation": operation,
+                "processed": True,
+                "snapshot": None,
+            }
+
+        operation.status = Passwall2RouterConfigImportOperation.STATUS_IMPORTED
+        operation.status_message = _(
+            "Fetched the live router Passwall2 config and imported it into draft mode."
+        )
+        operation.import_snapshot = import_result["snapshot"]
+        operation.warnings = import_result["warnings"]
+        operation.operator_actions = import_result["operator_actions"]
+        operation.processed_at = timezone.now()
+        operation.save(
+            update_fields=(
+                "status",
+                "status_message",
+                "import_snapshot",
+                "warnings",
+                "operator_actions",
+                "processed_at",
+            )
+        )
+        return {
+            "operation": operation,
+            "processed": True,
+            "snapshot": operation.import_snapshot,
+            "warnings": list(operation.warnings),
+            "operator_actions": list(operation.operator_actions),
+        }
+
+
+def create_passwall2_package_upgrade_operation(profile, *, requested_by=None):
+    profile = _require_saved_profile_instance(profile)
+    target_packages = list(PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES)
+    command_text = _build_passwall2_package_upgrade_command(target_packages)
+
+    with transaction.atomic():
+        profile = _lock_profile_for_update(profile)
+        active_operation = (
+            Passwall2PackageUpgradeOperation.objects.select_related("command")
+            .filter(profile=profile, command__status="in-progress")
+            .order_by("-created", "-pk")
+            .first()
+        )
+        if active_operation is not None:
+            raise ValidationError(
+                _(
+                    "A router package upgrade is already in progress for this device profile."
+                )
+            )
+
+        device_connection = _get_passwall2_router_ssh_device_connection(profile.device)
+        command = ConnectionCommand.objects.create(
+            device=profile.device,
+            connection=device_connection,
+            type="custom",
+            input={"command": command_text},
+        )
+        operation = Passwall2PackageUpgradeOperation.objects.create(
+            profile=profile,
+            command=command,
+            requested_by=requested_by,
+            package_manager=PASSWALL2_PACKAGE_MANAGER_OPKG,
+            target_packages=target_packages,
+            command_text=command_text,
+        )
+    return {
+        "operation": operation,
+        "command": command,
+        "device_connection": device_connection,
+    }
+
+
+def create_passwall2_package_status_snapshot(profile, *, requested_by=None):
+    profile = _require_saved_profile_instance(profile)
+    target_packages = list(PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES)
+    command_text = _build_passwall2_package_status_command(target_packages)
+
+    with transaction.atomic():
+        profile = _lock_profile_for_update(profile)
+        active_snapshot = (
+            Passwall2PackageStatusSnapshot.objects.select_related("command")
+            .filter(profile=profile, command__status="in-progress")
+            .order_by("-created", "-pk")
+            .first()
+        )
+        if active_snapshot is not None:
+            raise ValidationError(
+                _(
+                    "A router package status refresh is already in progress for this device profile."
+                )
+            )
+
+        device_connection = _get_passwall2_router_ssh_device_connection(profile.device)
+        command = ConnectionCommand.objects.create(
+            device=profile.device,
+            connection=device_connection,
+            type="custom",
+            input={"command": command_text},
+        )
+        snapshot = Passwall2PackageStatusSnapshot.objects.create(
+            profile=profile,
+            command=command,
+            requested_by=requested_by,
+            package_manager=PASSWALL2_PACKAGE_MANAGER_OPKG,
+            target_packages=target_packages,
+            command_text=command_text,
+        )
+    return {
+        "snapshot": snapshot,
+        "command": command,
+        "device_connection": device_connection,
+    }
+
+
+def create_passwall2_package_batch_job(
+    profiles,
+    *,
+    operation_type,
+    requested_by=None,
+):
+    explicit_profiles = _normalize_explicit_package_profiles(profiles)
+    if operation_type not in {
+        Passwall2PackageBatchJob.OPERATION_TYPE_STATUS_REFRESH,
+        Passwall2PackageBatchJob.OPERATION_TYPE_UPGRADE,
+    }:
+        raise ValidationError(
+            _("Unsupported package batch operation type: %(operation)s")
+            % {"operation": operation_type}
+        )
+    batch_job = Passwall2PackageBatchJob.objects.create(
+        operation_type=operation_type,
+        requested_by=requested_by,
+        status=Passwall2PackageBatchJob.STATUS_QUEUED,
+        status_message=_("Preparing explicit package batch request."),
+    )
+
+    results = []
+    queued_count = 0
+    blocked_count = 0
+    error_count = 0
+    for position, profile in enumerate(explicit_profiles, start=1):
+        try:
+            if operation_type == Passwall2PackageBatchJob.OPERATION_TYPE_STATUS_REFRESH:
+                operation_result = create_passwall2_package_status_snapshot(
+                    profile,
+                    requested_by=requested_by,
+                )
+                result = Passwall2PackageBatchResult.objects.create(
+                    batch_job=batch_job,
+                    profile=profile,
+                    position=position,
+                    status=Passwall2PackageBatchResult.STATUS_QUEUED,
+                    status_message=_(
+                        "Queued package status refresh through the existing per-device SSH workflow."
+                    ),
+                    status_context=_build_package_batch_result_status_context(
+                        profile,
+                        linked_record=operation_result["snapshot"],
+                    ),
+                    status_snapshot=operation_result["snapshot"],
+                )
+            elif operation_type == Passwall2PackageBatchJob.OPERATION_TYPE_UPGRADE:
+                eligibility_snapshot = (
+                    _require_latest_upgradable_package_status_snapshot(profile)
+                )
+                operation_result = create_passwall2_package_upgrade_operation(
+                    profile,
+                    requested_by=requested_by,
+                )
+                result = Passwall2PackageBatchResult.objects.create(
+                    batch_job=batch_job,
+                    profile=profile,
+                    position=position,
+                    status=Passwall2PackageBatchResult.STATUS_QUEUED,
+                    status_message=_(
+                        "Queued package upgrade through the existing per-device SSH workflow."
+                    ),
+                    status_context=_build_package_batch_result_status_context(
+                        profile,
+                        linked_record=operation_result["operation"],
+                        eligibility_snapshot=eligibility_snapshot,
+                    ),
+                    upgrade_operation=operation_result["operation"],
+                )
+        except ValidationError as error:
+            blocked_count += 1
+            result = Passwall2PackageBatchResult.objects.create(
+                batch_job=batch_job,
+                profile=profile,
+                position=position,
+                status=Passwall2PackageBatchResult.STATUS_BLOCKED,
+                status_message=_format_validation_error_messages(error),
+                status_context=_build_package_batch_result_status_context(
+                    profile,
+                    validation_error=error,
+                ),
+            )
+        except Exception as error:
+            error_count += 1
+            result = Passwall2PackageBatchResult.objects.create(
+                batch_job=batch_job,
+                profile=profile,
+                position=position,
+                status=Passwall2PackageBatchResult.STATUS_ERROR,
+                status_message=str(error),
+                status_context=_build_package_batch_result_status_context(
+                    profile,
+                    error=error,
+                ),
+            )
+        else:
+            queued_count += 1
+        results.append(result)
+
+    batch_job.status = _determine_package_batch_job_status(
+        queued_count=queued_count,
+        blocked_count=blocked_count,
+        error_count=error_count,
+    )
+    batch_job.status_message = _build_package_batch_job_status_message(
+        operation_type,
+        queued_count=queued_count,
+        blocked_count=blocked_count,
+        error_count=error_count,
+    )
+    batch_job.status_context = _build_package_batch_job_status_context(
+        batch_job,
+        explicit_profiles,
+        results,
+        queued_count=queued_count,
+        blocked_count=blocked_count,
+        error_count=error_count,
+    )
+    batch_job.save(
+        update_fields=(
+            "status",
+            "status_message",
+            "status_context",
+            "modified",
+        )
+    )
+    return {
+        "batch_job": batch_job,
+        "results": results,
     }
 
 
@@ -550,6 +915,7 @@ def import_passwall2_uci(
     *,
     imported_by=None,
     source="manual_admin_import",
+    preserve_default_static_absence=False,
 ):
     normalized_uci = normalize_uci_text(uci_text)
     sections = parse_passwall2_uci(uci_text)
@@ -583,6 +949,8 @@ def import_passwall2_uci(
         selected_forwarding_section=forwarding_section,
         selected_global_other_section=global_other_section,
     )
+    if preserve_default_static_absence:
+        raw_sections.extend(_build_suppressed_default_static_sections(sections))
 
     profile_updates, selected_main_node = _extract_profile_updates(
         global_section,
@@ -794,6 +1162,208 @@ def _require_saved_profile_instance(profile):
             _("This workflow requires an existing Passwall2 device profile instance.")
         )
     return profile
+
+
+def _lock_router_config_import_operation(operation):
+    if (
+        not isinstance(operation, Passwall2RouterConfigImportOperation)
+        or not operation.pk
+    ):
+        raise ValidationError(
+            _("This workflow requires an existing router config import operation.")
+        )
+    return (
+        Passwall2RouterConfigImportOperation.objects.select_related(
+            "profile",
+            "command",
+        )
+        .select_for_update()
+        .get(pk=operation.pk)
+    )
+
+
+def _format_validation_error_messages(error):
+    if hasattr(error, "message_dict"):
+        formatted = []
+        for field_name, messages_list in error.message_dict.items():
+            for message in messages_list:
+                formatted.append(f"{field_name}: {message}")
+        if formatted:
+            return " ".join(formatted)
+    if getattr(error, "messages", None):
+        return " ".join(error.messages)
+    return str(error)
+
+
+def _build_passwall2_router_config_import_command(source_path):
+    if not (source_path or "").strip():
+        raise ValidationError(_("Choose a router config path before importing."))
+    return "\n".join(
+        [
+            f"SOURCE_PATH='{source_path}'",
+            f"BEGIN_MARKER='{PASSWALL2_ROUTER_CONFIG_FETCH_BEGIN_MARKER}'",
+            f"END_MARKER='{PASSWALL2_ROUTER_CONFIG_FETCH_END_MARKER}'",
+            'if [ ! -r "$SOURCE_PATH" ]; then',
+            '    echo "Passwall2 config is not readable at $SOURCE_PATH."',
+            "    exit 1",
+            "fi",
+            "printf '%s\\n' \"$BEGIN_MARKER\"",
+            'cat "$SOURCE_PATH"',
+            "cat_rc=$?",
+            "printf '\\n%s\\n' \"$END_MARKER\"",
+            'exit "$cat_rc"',
+        ]
+    )
+
+
+def _extract_passwall2_router_config_from_command_output(command_output):
+    lines = (command_output or "").splitlines()
+    try:
+        begin_index = lines.index(PASSWALL2_ROUTER_CONFIG_FETCH_BEGIN_MARKER)
+        end_index = lines.index(
+            PASSWALL2_ROUTER_CONFIG_FETCH_END_MARKER,
+            begin_index + 1,
+        )
+    except ValueError as error:
+        raise ValidationError(
+            _(
+                "The router command output did not contain the expected Passwall2 config markers."
+            )
+        ) from error
+    content_start = begin_index + 1
+    content_stop = end_index
+    uci_text = "\n".join(lines[content_start:content_stop]).strip()
+    if not uci_text:
+        raise ValidationError(
+            _("The router command did not return any Passwall2 config content.")
+        )
+    return uci_text
+
+
+def _build_passwall2_package_upgrade_command(target_packages):
+    if not target_packages:
+        raise ValidationError(_("Select at least one package target before upgrading."))
+    package_list = " ".join(target_packages)
+    return "\n".join(
+        [
+            "if ! command -v opkg >/dev/null 2>&1; then",
+            '    echo "opkg is not available on this router."',
+            "    exit 1",
+            "fi",
+            f"TARGET_PACKAGES='{package_list}'",
+            'echo "Passwall2 package upgrade requested via OpenWISP."',
+            'echo "Target packages: $TARGET_PACKAGES"',
+            'installed_db="$(opkg list-installed 2>/dev/null || true)"',
+            'installed_packages=""',
+            "for pkg in $TARGET_PACKAGES; do",
+            '    if printf \'%s\\n\' "$installed_db" | grep -q "^$pkg - "; then',
+            '        installed_packages="$installed_packages $pkg"',
+            "    fi",
+            "done",
+            'installed_packages="${installed_packages# }"',
+            'if [ -z "$installed_packages" ]; then',
+            '    echo "No installed target packages were detected. Nothing to upgrade."',
+            "    exit 0",
+            "fi",
+            'echo "Installed target packages: $installed_packages"',
+            'echo "Versions before upgrade:"',
+            "for pkg in $installed_packages; do",
+            '    printf \'%s\\n\' "$installed_db" | grep "^$pkg - " || true',
+            "done",
+            'echo "Refreshing opkg indexes..."',
+            "opkg update",
+            "update_rc=$?",
+            'if [ "$update_rc" -ne 0 ]; then',
+            '    echo "opkg update failed with exit code: $update_rc"',
+            '    exit "$update_rc"',
+            "fi",
+            'echo "Running opkg upgrade for: $installed_packages"',
+            "opkg upgrade $installed_packages",
+            "upgrade_rc=$?",
+            'installed_db_after="$(opkg list-installed 2>/dev/null || true)"',
+            'echo "Upgrade exit code: $upgrade_rc"',
+            'echo "Versions after upgrade:"',
+            "for pkg in $installed_packages; do",
+            '    printf \'%s\\n\' "$installed_db_after" | grep "^$pkg - " || true',
+            "done",
+            'exit "$upgrade_rc"',
+        ]
+    )
+
+
+def _build_passwall2_package_status_command(target_packages):
+    if not target_packages:
+        raise ValidationError(
+            _("Select at least one package target before refreshing status.")
+        )
+    package_list = " ".join(target_packages)
+    return "\n".join(
+        [
+            "if ! command -v opkg >/dev/null 2>&1; then",
+            '    echo "opkg is not available on this router."',
+            "    exit 1",
+            "fi",
+            f"TARGET_PACKAGES='{package_list}'",
+            'echo "Passwall2 package status requested via OpenWISP."',
+            'echo "Refreshing opkg indexes..."',
+            "opkg update",
+            "update_rc=$?",
+            'if [ "$update_rc" -ne 0 ]; then',
+            '    echo "opkg update failed with exit code: $update_rc"',
+            '    exit "$update_rc"',
+            "fi",
+            'installed_db="$(opkg list-installed 2>/dev/null || true)"',
+            'upgradable_db="$(opkg list-upgradable 2>/dev/null || true)"',
+            "for pkg in $TARGET_PACKAGES; do",
+            '    installed_line="$(printf \'%s\\n\' "$installed_db" | grep "^$pkg - " || true)"',
+            '    if [ -n "$installed_line" ]; then',
+            '        installed_version="$(printf \'%s\\n\' "$installed_line" | awk -F " - " \'NR==1 {print $2}\')"',
+            '        echo "INSTALLED|$pkg|$installed_version"',
+            "    else",
+            '        echo "INSTALLED|$pkg|missing"',
+            "    fi",
+            '    upgradable_line="$(printf \'%s\\n\' "$upgradable_db" | grep "^$pkg - " || true)"',
+            '    if [ -n "$upgradable_line" ]; then',
+            '        current_version="$(printf \'%s\\n\' "$upgradable_line" | awk -F " - " \'NR==1 {print $2}\')"',
+            '        new_version="$(printf \'%s\\n\' "$upgradable_line" | awk -F " - " \'NR==1 {print $3}\')"',
+            '        echo "UPGRADABLE|$pkg|$current_version|$new_version"',
+            "    else",
+            '        echo "UPGRADABLE|$pkg|none|none"',
+            "    fi",
+            "done",
+        ]
+    )
+
+
+def _get_passwall2_router_ssh_device_connection(device):
+    candidates = list(
+        DeviceConnection.objects.select_related("credentials")
+        .filter(
+            device=device,
+            enabled=True,
+            credentials__connector=OPENWISP_SSH_CONNECTOR,
+        )
+        .order_by("created", "pk")
+    )
+    if not candidates:
+        raise ValidationError(
+            _(
+                "Configure an enabled SSH device connection before requesting router package or live-config actions."
+            )
+        )
+
+    working_candidate = next(
+        (candidate for candidate in candidates if candidate.is_working is True),
+        None,
+    )
+    device_connection = working_candidate or candidates[0]
+    if not device_connection.get_addresses():
+        raise ValidationError(
+            _(
+                "The selected SSH device connection has no management IP or fallback last IP to reach the router."
+            )
+        )
+    return device_connection
 
 
 def _require_saved_request_record(request_record):
@@ -1048,6 +1618,167 @@ def _normalize_explicit_rollout_apply_jobs(apply_jobs):
         seen_profile_ids.add(profile_id)
         normalized.append(apply_job)
     return normalized
+
+
+def _normalize_explicit_package_profiles(profiles):
+    explicit_profiles = list(profiles)
+    if not explicit_profiles:
+        raise ValidationError(
+            _(
+                "Package batch jobs require an explicit non-empty list of device profiles."
+            )
+        )
+
+    normalized = []
+    seen_ids = set()
+    for profile in explicit_profiles:
+        if not isinstance(profile, Passwall2Profile):
+            raise ValidationError(
+                _("Package batch jobs only accept explicit Passwall2Profile instances.")
+            )
+        if not profile.pk:
+            raise ValidationError(
+                _("Package batch jobs require saved Passwall2 device profiles.")
+            )
+        profile = Passwall2Profile.objects.select_related("device").get(pk=profile.pk)
+        if profile.pk in seen_ids:
+            raise ValidationError(
+                _(
+                    "Package batch jobs cannot include the same device profile more than once."
+                )
+            )
+        seen_ids.add(profile.pk)
+        normalized.append(profile)
+    return normalized
+
+
+def _require_latest_upgradable_package_status_snapshot(profile):
+    profile = _require_saved_profile_instance(profile)
+    latest_snapshot = profile.latest_package_status_snapshot
+    if latest_snapshot is None:
+        raise ValidationError(
+            _(
+                "Refresh router package status first for this device profile before queueing a fleet package upgrade."
+            )
+        )
+    if latest_snapshot.command_status == "in-progress":
+        raise ValidationError(
+            _(
+                "Latest router package status refresh is still running for this device profile."
+            )
+        )
+    if latest_snapshot.command_status != "success":
+        raise ValidationError(
+            _(
+                "Latest router package status refresh did not complete successfully for this device profile."
+            )
+        )
+    if latest_snapshot.is_stale:
+        raise ValidationError(
+            _(
+                "Latest router package status is stale for this device profile. Refresh it again before queueing a fleet package upgrade."
+            )
+        )
+    if not latest_snapshot.has_upgradable_packages:
+        raise ValidationError(
+            _(
+                "Latest router package status does not report supported package updates for this device profile."
+            )
+        )
+    return latest_snapshot
+
+
+def _determine_package_batch_job_status(*, queued_count, blocked_count, error_count):
+    if error_count and not queued_count:
+        return Passwall2PackageBatchJob.STATUS_ERROR
+    if error_count or (queued_count and blocked_count):
+        return Passwall2PackageBatchJob.STATUS_PARTIAL
+    if queued_count:
+        return Passwall2PackageBatchJob.STATUS_QUEUED
+    return Passwall2PackageBatchJob.STATUS_BLOCKED
+
+
+def _build_package_batch_job_status_message(
+    operation_type,
+    *,
+    queued_count,
+    blocked_count,
+    error_count,
+):
+    operation_label = dict(Passwall2PackageBatchJob.OPERATION_TYPE_CHOICES).get(
+        operation_type,
+        operation_type,
+    )
+    return _(
+        "%(operation)s summary: %(queued)s queued, %(blocked)s blocked, %(errors)s errors."
+    ) % {
+        "operation": operation_label,
+        "queued": queued_count,
+        "blocked": blocked_count,
+        "errors": error_count,
+    }
+
+
+def _build_package_batch_job_status_context(
+    batch_job,
+    explicit_profiles,
+    results,
+    *,
+    queued_count,
+    blocked_count,
+    error_count,
+):
+    return make_json_safe(
+        {
+            "operation_type": batch_job.operation_type,
+            "requested_by_id": batch_job.requested_by_id,
+            "requested_profile_count": len(explicit_profiles),
+            "requested_profile_ids": [profile.pk for profile in explicit_profiles],
+            "result_ids": [result.pk for result in results],
+            "queued_count": queued_count,
+            "blocked_count": blocked_count,
+            "error_count": error_count,
+        }
+    )
+
+
+def _build_package_batch_result_status_context(
+    profile,
+    *,
+    linked_record=None,
+    eligibility_snapshot=None,
+    validation_error=None,
+    error=None,
+):
+    linked_command_id = None
+    linked_command_status = ""
+    linked_record_id = None
+    linked_record_type = ""
+    if linked_record is not None:
+        linked_command_id = linked_record.command_id
+        linked_command_status = linked_record.command_status
+        linked_record_id = linked_record.pk
+        linked_record_type = linked_record._meta.model_name
+    return make_json_safe(
+        {
+            "profile_id": profile.pk,
+            "device_id": profile.device_id,
+            "device_name": profile.device.name,
+            "linked_record_id": linked_record_id,
+            "linked_record_type": linked_record_type,
+            "linked_command_id": linked_command_id,
+            "linked_command_status": linked_command_status,
+            "eligibility_snapshot_id": (
+                eligibility_snapshot.pk if eligibility_snapshot is not None else None
+            ),
+            "validation_error": (
+                _format_validation_error_messages(validation_error)
+                if validation_error is not None
+                else ""
+            ),
+            "error": str(error) if error is not None else "",
+        }
+    )
 
 
 def _validate_rollout_apply_job(apply_job):
@@ -1992,6 +2723,27 @@ def _filter_supported_section_entries(section, supported_fields):
         "entries": filtered_entries,
         MANAGED_SINGLETON_FALLBACK_MARKER: True,
     }
+
+
+def _build_suppressed_default_static_sections(sections):
+    present_section_types = {
+        section.get("type")
+        for section in sections
+        if isinstance(section, dict) and section.get("type")
+    }
+    suppressed_sections = []
+    for section_type, _options in DEFAULT_STATIC_SECTIONS:
+        if section_type == "global_other" or section_type in present_section_types:
+            continue
+        suppressed_sections.append(
+            {
+                "type": section_type,
+                "name": "",
+                "entries": [],
+                SUPPRESS_DEFAULT_STATIC_SECTION_MARKER: True,
+            }
+        )
+    return suppressed_sections
 
 
 def _build_socks_payload(section, index):

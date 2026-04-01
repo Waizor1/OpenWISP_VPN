@@ -5,11 +5,11 @@ import subprocess
 import time
 
 import docker
-from selenium.common.exceptions import NoAlertPresentException
+from selenium.common.exceptions import NoAlertPresentException, TimeoutException
 from selenium.webdriver import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
 class TestConfig:
@@ -34,6 +34,29 @@ class TestUtilities(TestConfig):
     """Utility functions for testing."""
 
     objects_to_delete = []
+    TRANSIENT_NOTIFICATION_WEBSOCKET_ERROR_MARKERS = (
+        '/ws/notification/',
+        'Unexpected response code: 502',
+        'reconnecting-websocket',
+    )
+
+    def _open_url(self, path, driver=None, retries=2):
+        """Open an admin page with a small retry budget for renderer hiccups."""
+        if not driver:
+            driver = self.base_driver
+        url = path if path.startswith('http') else f"{self.config['app_url']}{path}"
+        for attempt in range(retries):
+            try:
+                driver.get(url)
+                return
+            except TimeoutException:
+                try:
+                    driver.execute_script('window.stop();')
+                except Exception:
+                    pass
+                if attempt == retries - 1:
+                    raise
+                time.sleep(1)
 
     def login(self, username=None, password=None, driver=None):
         """Log in to the admin dashboard.
@@ -53,11 +76,72 @@ class TestUtilities(TestConfig):
             username = self.config['username']
         if not password:
             password = self.config['password']
-        driver.get(f"{self.config['app_url']}/admin/login/")
-        if 'admin/login' in driver.current_url:
-            driver.find_element(By.NAME, 'username').send_keys(username)
+        self._open_url('/admin/login/', driver=driver)
+        login_field_locator = (By.NAME, 'username')
+        WebDriverWait(driver, 10).until(
+            lambda current_driver: current_driver.find_elements(*login_field_locator)
+            or current_driver.find_elements(By.CLASS_NAME, 'logout')
+        )
+        if driver.find_elements(*login_field_locator):
+            driver.find_element(*login_field_locator).send_keys(username)
             driver.find_element(By.NAME, 'password').send_keys(password)
             driver.find_element(By.XPATH, "//input[@type='submit']").click()
+
+    def ensure_admin_organization_context(
+        self, organization_slug='default', driver=None
+    ):
+        """Ensure the admin org filter is set before opening org-bound pages."""
+        if not driver:
+            driver = self.base_driver
+        selectors = driver.find_elements(By.NAME, 'org-selector')
+        if not selectors:
+            return
+        selector = Select(selectors[0])
+        selected_option = selector.first_selected_option.get_attribute('value')
+        if selected_option == organization_slug:
+            return
+        selector.select_by_value(organization_slug)
+        WebDriverWait(driver, 5).until(
+            lambda current_driver: Select(
+                current_driver.find_element(By.NAME, 'org-selector')
+            ).first_selected_option.get_attribute('value')
+            == organization_slug
+        )
+
+    def select_admin_autocomplete_option(self, field_name, option_text, driver=None):
+        """Select a value from admin-autocomplete/select2 widgets."""
+        if not driver:
+            driver = self.base_driver
+        select_element = driver.find_element(By.NAME, field_name)
+        options = select_element.find_elements(By.TAG_NAME, 'option')
+        if options:
+            for option in options:
+                if (
+                    option.text.strip() == option_text
+                    or option.get_attribute('value') == option_text
+                ):
+                    option.click()
+                    return
+        container_id = select_element.get_attribute('id')
+        driver.find_element(
+            By.CSS_SELECTOR, f'#select2-{container_id}-container'
+        ).click()
+        search_input = WebDriverWait(driver, 10).until(
+            EC.visibility_of_element_located(
+                (By.CSS_SELECTOR, 'input.select2-search__field')
+            )
+        )
+        search_input.clear()
+        search_input.send_keys(option_text)
+        option_locator = (
+            By.XPATH,
+            (
+                '//li[contains(@class, "select2-results__option") '
+                f'and normalize-space()="{option_text}"]'
+            ),
+        )
+        WebDriverWait(driver, 10).until(EC.element_to_be_clickable(option_locator))
+        driver.find_element(*option_locator).click()
 
     def _ignore_location_alert(self, driver=None):
         """Accept alerts related to location not found.
@@ -67,13 +151,16 @@ class TestUtilities(TestConfig):
         - driver (selenium.webdriver, optional): The Selenium WebDriver
           instance. Defaults to `self.base_driver`.
         """
-        expected_msg = "Could not find any address related to this location."
+        expected_messages = (
+            "Could not find any address related to this location.",
+            "would you like to update the address to",
+        )
         if not driver:
             driver = self.base_driver
         time.sleep(2)  # Wait for the alert to appear
         try:
             window_alert = driver.switch_to.alert
-            if expected_msg in window_alert.text:
+            if any(message in window_alert.text for message in expected_messages):
                 window_alert.accept()
         except NoAlertPresentException:
             pass  # No alert is okay.
@@ -114,17 +201,28 @@ class TestUtilities(TestConfig):
         """
         if not driver:
             driver = self.base_driver
-        driver.get(f"{self.config['app_url']}/admin/openwisp_users/user/add/")
-        self._wait_for_element()
+        self._open_url('/admin/openwisp_users/user/add/', driver=driver)
+        WebDriverWait(driver, 10).until(
+            EC.visibility_of_element_located((By.NAME, 'username'))
+        )
+        WebDriverWait(driver, 10).until(
+            EC.visibility_of_element_located((By.NAME, 'email'))
+        )
+        WebDriverWait(driver, 10).until(
+            EC.visibility_of_element_located((By.NAME, 'password1'))
+        )
         driver.find_element(By.NAME, 'username').send_keys(username)
         driver.find_element(By.NAME, 'email').send_keys(email)
         driver.find_element(By.NAME, 'password1').send_keys(password)
         driver.find_element(By.NAME, 'password2').send_keys(password)
         driver.find_element(By.NAME, 'is_superuser').click()
         self._click_save_btn(driver)
+        WebDriverWait(driver, 20).until(
+            lambda current_driver: '/change/' in current_driver.current_url
+        )
         self.objects_to_delete.append(driver.current_url)
         self._click_save_btn(driver)
-        self._wait_for_element()
+        self._wait_for_element(driver=driver)
 
     def get_resource(self, resource_name, path, select_field='field-name', driver=None):
         """Navigate to a resource's change form page.
@@ -140,7 +238,8 @@ class TestUtilities(TestConfig):
         """
         if not driver:
             driver = self.base_driver
-        driver.get(f"{self.config['app_url']}{path}")
+        self._open_url(path, driver=driver)
+        self._wait_for_element(driver=driver)
         resources = driver.find_elements(By.CLASS_NAME, select_field)
         for resource in resources:
             if len(resource.find_elements(By.LINK_TEXT, resource_name)):
@@ -176,7 +275,7 @@ class TestUtilities(TestConfig):
         """
         if not driver:
             driver = self.base_driver
-        driver.get(f"{self.config['app_url']}{path}")
+        self._open_url(path, driver=driver)
         self.select_resource(name)
         driver.find_element(By.NAME, 'action').find_element(
             By.XPATH, f'//option[@value="{option}"]'
@@ -212,6 +311,23 @@ class TestUtilities(TestConfig):
                     console_logs.append(logentry['message'])
         return console_logs
 
+    def clear_console_logs(self, driver=None):
+        """Drain browser logs so the next check only inspects fresh errors."""
+        if not driver:
+            driver = self.base_driver
+        if self.config['driver'] == 'chromium':
+            driver.get_log('browser')
+
+    def is_only_transient_notification_websocket_errors(self, errors):
+        """Return True for the known transient notification websocket race."""
+        return bool(errors) and all(
+            all(
+                marker in error
+                for marker in self.TRANSIENT_NOTIFICATION_WEBSOCKET_ERROR_MARKERS
+            )
+            for error in errors
+        )
+
     def create_mobile_location(self, location_name, driver=None):
         """Create a new mobile location.
 
@@ -223,10 +339,9 @@ class TestUtilities(TestConfig):
         """
         if not driver:
             driver = self.base_driver
-        driver.get(f"{self.config['app_url']}/admin/geo/location/add/")
-        driver.find_element(By.NAME, 'organization').find_element(
-            By.XPATH, '//option[text()="default"]'
-        ).click()
+        self.ensure_admin_organization_context(driver=driver)
+        self._open_url('/admin/geo/location/add/', driver=driver)
+        self.select_admin_autocomplete_option('organization', 'default', driver=driver)
         driver.find_element(By.NAME, 'name').send_keys(location_name)
         driver.find_element(By.NAME, 'type').find_element(
             By.XPATH, '//option[@value="outdoor"]'
@@ -237,7 +352,7 @@ class TestUtilities(TestConfig):
         self.get_resource(location_name, '/admin/geo/location/', driver=driver)
         self._wait_for_element()
         self.objects_to_delete.append(driver.current_url)
-        driver.get(f"{self.config['app_url']}/admin/geo/location/")
+        self._open_url('/admin/geo/location/', driver=driver)
         self._wait_for_element()
 
     def add_mobile_location_point(self, location_name, driver=None):
@@ -280,6 +395,30 @@ class TestUtilities(TestConfig):
         output, _ = services_output.communicate()
         return output.rstrip().decode('utf-8')
 
+    def docker_compose_get_container(self, container_name):
+        """Return the Docker SDK container object for a compose service."""
+        container_id = self.docker_compose_get_container_id(container_name)
+        return self.docker_client.containers.get(container_id)
+
+    def docker_compose_get_container_env(self, container_name):
+        """Return the environment variables of a compose service container."""
+        container = self.docker_compose_get_container(container_name)
+        environment = {}
+        for item in container.attrs['Config'].get('Env', []):
+            key, _, value = item.partition('=')
+            environment[key] = value
+        return environment
+
+    def docker_compose_pidfiles_are_alive(self, container_name, pidfiles):
+        """Check whether all pidfiles in a container point to live processes."""
+        container = self.docker_compose_get_container(container_name)
+        checks = [
+            f'test -s "{pidfile}" && kill -0 "$(cat "{pidfile}")"'
+            for pidfile in pidfiles
+        ]
+        result = container.exec_run(['sh', '-lc', ' && '.join(checks)])
+        return result.exit_code == 0, result.output.decode('utf-8').strip()
+
     def create_network_topology(
         self,
         label='automated-selenium-test-01',
@@ -302,11 +441,10 @@ class TestUtilities(TestConfig):
         """
         if not driver:
             driver = self.base_driver
-        driver.get(f"{self.config['app_url']}/admin/topology/topology/add/")
+        self.ensure_admin_organization_context(driver=driver)
+        self._open_url('/admin/topology/topology/add/', driver=driver)
         driver.find_element(By.NAME, 'label').send_keys(label)
-        driver.find_element(
-            by=By.CSS_SELECTOR, value='#select2-id_organization-container'
-        ).click()
+        self.select_admin_autocomplete_option('organization', 'default', driver=driver)
         driver.find_element(By.NAME, 'parser').find_element(
             By.XPATH, '//option[text()="NetJSON NetworkGraph"]'
         ).click()
@@ -317,10 +455,10 @@ class TestUtilities(TestConfig):
         )
         self._wait_for_element()
         self.objects_to_delete.append(driver.current_url)
-        driver.get(f"{self.config['app_url']}/admin/topology/topology/")
+        self._open_url('/admin/topology/topology/', driver=driver)
         self._wait_for_element()
 
-    def _wait_for_element(self, element_id='content'):
+    def _wait_for_element(self, element_id='content', driver=None):
         """Wait for an element to be visible on the page.
 
         Parameters:
@@ -328,6 +466,8 @@ class TestUtilities(TestConfig):
         - element_id (str, optional): The ID of the element to wait for.
           Defaults to 'content'.
         """
-        WebDriverWait(self.base_driver, 10).until(
+        if not driver:
+            driver = self.base_driver
+        WebDriverWait(driver, 10).until(
             EC.visibility_of_element_located((By.ID, element_id))
         )

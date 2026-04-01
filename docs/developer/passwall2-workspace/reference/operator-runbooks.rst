@@ -15,7 +15,9 @@ Global safety rules
   live takeover when the router already has a working local config;
 - do not treat baseline materialization or rollout as live publication;
 - do not treat recovery records as rollback execution;
-- do not present router package upgrades as an implemented admin feature.
+- do not present router package status refresh or package upgrades as an
+  automatic version-detection, background-polling, or autonomous
+  fleet-policy feature.
 
 Runbook 1 - Safe staged apply on one router
 -------------------------------------------
@@ -152,14 +154,55 @@ reachability, or proxy correctness after a Passwall2 operation.
 Package version management boundary
 -----------------------------------
 
-The current product surface in this repo manages Passwall2 configuration,
-not router package upgrades.
+The current product surface in this repo manages Passwall2 configuration
+and also provides a per-device admin-triggered router package upgrade
+action.
 
 Implications:
 
-- there is no current admin button that detects old Passwall2, Xray, or
-  sing-box packages and upgrades them on the router;
-- version checks and package upgrades must currently be handled through a
-  separate OpenWrt operational path outside this repo;
-- do not label package management as tested or supported until dedicated
-  code, docs, and validation evidence exist for it.
+- there are current admin buttons that queue OpenWISP SSH ``custom``
+  commands to refresh package status and to run ``opkg update`` plus
+  ``opkg upgrade`` for installed Passwall2/Xray/sing-box package targets
+  on one router;
+- version comparison remains review-based through the latest
+  package-status snapshot or explicit-list batch result; the admin surface
+  does not offer automatic stale-version detection or background polling
+  before the action;
+- the explicit-list batch upgrade path is intentionally stricter than the
+  one-device button: each selected profile must already have a latest
+  successful non-stale status snapshot that reports at least one supported
+  update, otherwise that profile is recorded as blocked in the batch
+  result;
+- do not label package management as autonomous or fleet-policy-driven
+  until dedicated real-router evidence exists for that wider scope.
+
+Runbook 6 - Explicit-list router package refresh and upgrade
+------------------------------------------------------------
+
+Use this when the operator needs a controlled multi-router package check
+or upgrade across a selected list of devices.
+
+1. Select the target Passwall2 profiles explicitly from the profile
+   changelist; do not treat this as cohort discovery.
+2. Run the package-status refresh batch first and wait for the linked
+   command records to complete.
+3. Review the batch job plus per-profile results:
+
+   - confirm each router has a latest successful status snapshot;
+   - confirm the snapshot is fresh enough for the current maintenance
+     window;
+   - confirm the reported upgradable packages match the intended router
+     action.
+
+4. Start the package-upgrade batch only for the selected profiles after
+   that review.
+5. If any selected profile is recorded as blocked, stop and inspect the
+   reason before retrying:
+
+   - missing status snapshot;
+   - in-progress or failed latest refresh;
+   - stale latest snapshot;
+   - latest snapshot reporting no supported updates.
+
+6. Keep the resulting evidence: batch job ID, blocked-count or
+   partial-count, per-profile result rows, and linked command outputs.

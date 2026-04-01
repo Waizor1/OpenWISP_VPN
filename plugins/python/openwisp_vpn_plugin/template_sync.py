@@ -9,16 +9,18 @@ from .constants import (
 )
 from .safety import evaluate_template_binding
 
-
 Config = load_model("config", "Config")
 Template = load_model("config", "Template")
 
 
 def is_config_deactivating_or_deactivated(config):
-    checker = getattr(config, "is_deactivating_or_deactivated", None)
+    # A finished "deactivated" config may be recovered explicitly once the
+    # Passwall2 lock is cleared again; only the active deactivation phase
+    # should block template re-attachment or config refresh.
+    checker = getattr(config, "is_deactivating", None)
     if callable(checker):
         return checker()
-    return getattr(config, "status", "") in {"deactivating", "deactivated"}
+    return getattr(config, "status", "") == "deactivating"
 
 
 def has_passwall2_deactivation_lock(config):

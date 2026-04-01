@@ -10,7 +10,6 @@ from django.utils.translation import gettext_lazy as _
 
 from .parsers import parse_passwall2_uci
 
-
 UCI_OPTION_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 SCALAR_UCI_TYPES = (str, int, float, bool)
 SENSITIVE_UCI_KEY_MARKERS = (

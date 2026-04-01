@@ -6,6 +6,7 @@ WORKDIR /opt/openwisp/
 COPY --chown=openwisp:root ./openwisp_dashboard/load_init_data.py \
     ./openwisp_dashboard/openvpn.json \
     /opt/openwisp/
+COPY --chown=openwisp:root ./common/init_command.sh /opt/openwisp/
 # Location: /opt/openwisp/openwisp/
 COPY --chown=openwisp:root ./openwisp_dashboard/module_settings.py \
     ./openwisp_dashboard/urls.py \

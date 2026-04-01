@@ -103,6 +103,8 @@ Current mitigation:
 - keep secret handling as a documented invariant;
 - use redacted review output and snapshot secret markers in the current
   admin workflow;
+- restrict the full raw UCI editor to superusers because it exposes
+  unredacted ``/etc/config/passwall2`` values;
 - stop duplicating raw imported UCI into profile-level fallback storage on
   new imports and narrow direct raw-snapshot history access inside admin;
 - forbid any future shared baseline from embedding imported secrets or raw
@@ -236,34 +238,41 @@ Current mitigation:
 - keep environment-specific warnings or gaps explicit when a validator is
   green but a real-router scenario has not yet been exercised.
 
-R10 - Router package-management gap
------------------------------------
+R10 - Router package-management overclaim
+-----------------------------------------
 
-Severity: ``medium-high``
+Severity: ``medium``
 
 Risk:
 
-- operators may assume the current OpenWISP admin workflow can also detect
-  and upgrade router Passwall2/Xray/sing-box package versions, even though
-  current repo evidence only supports config management.
+- operators may assume the current OpenWISP admin workflow automatically
+  detects stale package versions or manages autonomous fleet-wide
+  upgrades, even though current repo evidence supports only per-device and
+  explicit-list operator-triggered ``opkg`` status-refresh and upgrade
+  workflows for fixed Passwall2/Xray/sing-box package targets.
 
 Why it matters:
 
 - that assumption could leave routers on stale package versions while the
-  team believes remote upgrade coverage already exists;
+  team believes automatic detection or autonomous fleet upgrade coverage
+  already exists;
 - it can also cause future sessions to overstate product readiness and
   miss a separate security/operations backlog item.
 
 Current mitigation:
 
-- document the config-only boundary in the support matrix, developer
-  instructions, current-status page, scenario matrix, and operator
-  runbooks;
-- require any future package-management feature to be treated as new
-  product work with code, tests, docs, and real validation evidence.
+- document the current per-device plus explicit-list package-upgrade
+  boundary in the support matrix, developer instructions, current-status
+  page, scenario matrix, and operator runbooks;
+- keep targeted regression tests around package-status parsing, command
+  creation, admin POST flow, batch gating, stale-status handling, and
+  duplicate in-progress blocking;
+- require real-router validation before stronger automatic or autonomous
+  fleet package-management claims are made.
 
 Monitoring rule
 ---------------
 
-If a future session reduces, closes, or adds any of these risks, update
-this page and the progress log in the same session.
+If a future session adds automatic version detection, background polling,
+autonomous fleet policies, or stronger real-router validation, update this
+risk and the matching status / support-matrix docs in the same change.

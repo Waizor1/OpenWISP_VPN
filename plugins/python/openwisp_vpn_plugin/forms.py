@@ -1,5 +1,7 @@
 from django import forms
+from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.forms.models import BaseInlineFormSet
+from django.utils.translation import gettext_lazy as _
 
 from .models import Passwall2Node, Passwall2Profile, Passwall2SocksService
 from .safety import evaluate_management_mode_transition
@@ -147,6 +149,43 @@ class Passwall2ImportForm(forms.Form):
             "and switch back to draft mode."
         ),
     )
+
+
+class Passwall2FullConfigForm(forms.Form):
+    uci_config = forms.CharField(
+        label="Full /etc/config/passwall2",
+        widget=forms.Textarea(attrs={"rows": 36, "cols": 120}),
+        help_text=(
+            "This editor exposes the full unredacted Passwall2 draft, including "
+            "unsupported sections and secret-bearing values. Saving re-imports the "
+            "entire UCI text back into the current device draft without bypassing the "
+            "existing staged/live safety workflow."
+        ),
+    )
+
+
+class Passwall2BaselineMaterializationForm(forms.Form):
+    target_profiles = forms.ModelMultipleChoiceField(
+        queryset=Passwall2Profile.objects.none(),
+        label=_("Target profiles"),
+        widget=FilteredSelectMultiple(_("Target profiles"), is_stacked=False),
+        help_text=_(
+            "Explicit-list only. The current narrow baseline slice materializes into "
+            "device drafts only and records blocked results without writes."
+        ),
+    )
+
+    def __init__(self, *args, baseline_revision=None, **kwargs):
+        self.baseline_revision = baseline_revision
+        super().__init__(*args, **kwargs)
+        self.fields[
+            "target_profiles"
+        ].queryset = Passwall2Profile.objects.select_related(
+            "device",
+            "device__organization",
+        ).order_by(
+            "device__name", "pk"
+        )
 
 
 class Passwall2SocksServiceAdminForm(forms.ModelForm):

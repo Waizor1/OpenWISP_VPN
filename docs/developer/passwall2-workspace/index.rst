@@ -57,7 +57,7 @@ Update policy
 Current operating stance
 ------------------------
 
-- Upstream base is effectively Docker OpenWISP ``24.11.2``.
+- Upstream base is effectively Docker OpenWISP ``25.10.2``.
 - Passwall2 work lives in a separate plugin and customization overlay.
 - The current safe publication boundary remains device-bound:
   ``Passwall2Profile`` -> ``get_passwall2_context()`` -> managed template.

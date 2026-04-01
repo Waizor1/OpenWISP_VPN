@@ -1,7 +1,7 @@
 Developer / Agent Handoff Summary
 =================================
 
-Snapshot date: ``2026-03-31``
+Snapshot date: ``2026-04-01``
 
 Purpose
 -------
@@ -13,7 +13,7 @@ concise entry point, not a replacement for the authoritative docs.
 One-screen project status
 -------------------------
 
-- Repository base: Docker OpenWISP ``24.11.2`` with a separate Passwall2
+- Repository base: Docker OpenWISP ``25.10.2`` with a separate Passwall2
   plugin / customization overlay.
 - Safe publication boundary: device-bound only: ``Passwall2Profile`` ->
   ``get_passwall2_context()`` -> managed template.
@@ -23,8 +23,17 @@ One-screen project status
   on representative routers and record the results conservatively.
 - Current broad blockers: no broad rollout/live/rollback/router-facing API
   claims are justified yet.
-- Current package-management posture: router package upgrades for
-  Passwall2/Xray/sing-box are still outside the implemented surface.
+- Current router-import posture: per-device admin-triggered SSH fetch of
+  ``/etc/config/passwall2`` into the existing draft/import workflow now
+  exists, and a superuser-only full raw UCI editor now exposes the whole
+  one-device draft surface, but continuous router sync does not.
+- Current package-management posture: per-device admin-triggered router
+  package status refresh plus package upgrades for fixed
+  Passwall2/Xray/sing-box ``opkg`` targets are implemented through the
+  OpenWISP connection subsystem, and the profile changelist now also
+  exposes explicit-list batch refresh/upgrade jobs with per-profile
+  results, but automatic version detection, background polling, and
+  autonomous fleet package policy remain out of scope.
 
 What is closed for the current narrow scope
 -------------------------------------------
@@ -39,7 +48,10 @@ What is closed for the current narrow scope
   for the current narrowed workflow.
 - ``M4``: the current structured per-device UI slice covers only
   ``global_forwarding.accept_icmp``, ``global_other.auto_detection_time``,
-  ``global_other.show_node_info``, and ``global_other.packet_steering``.
+  ``global_other.show_node_info``, and ``global_other.packet_steering``. A
+  separate superuser-only full raw UCI editor now exists for one-device
+  whole-config round-tripping without upgrading the structured parity
+  claim.
 - ``M5``: minimal baseline runtime exists only for explicit
   caller-supplied draft-only materialization on that same four-field
   subset, now with admin- only baseline-revision and explicit-list
@@ -64,20 +76,33 @@ Validation state at handoff
 Green now:
 
 - Docker stack bring-up for the current workspace.
+- ``docker compose ps`` now shows the OpenWISP service images running on
+  ``25.10.2`` in this workspace.
 - ``docker compose config``.
 - ``docker compose exec dashboard python manage.py check``.
 - ``docker compose exec nginx nginx -t``.
 - ``python3 tests/runtests.py``.
 - ``docker compose exec dashboard python manage.py test
-  openwisp_vpn_plugin`` with ``182 tests`` and ``5 skipped``.
+  openwisp_vpn_plugin`` with ``214 tests`` and ``5 skipped``.
+- targeted regression coverage for the per-device live-router import
+  command workflow, the superuser-only full raw UCI editor workflow, plus
+  ``docker compose exec dashboard python manage.py makemigrations
+  openwisp_vpn_plugin --check --dry-run``.
 
 Still blocked / not green:
 
 - stronger ``M7`` wording still depends on executing the router scenario
   matrix and operator runbooks against representative routers;
-- router package-management and version-upgrade actions for
-  Passwall2/Xray/sing-box are still not implemented in the current admin
-  surface.
+- router config visibility is now stronger for one device at a time
+  because admin can fetch/import ``/etc/config/passwall2`` through the
+  existing SSH command subsystem and review/edit the whole one-device
+  draft through the superuser-only raw UCI editor, but realtime continuous
+  sync still does not exist;
+- router package-management now includes per-device admin-triggered
+  ``opkg`` actions plus explicit-list batch refresh/upgrade jobs with
+  append-only results, but automatic version detection, background
+  polling, and autonomous fleet package orchestration remain outside the
+  current admin surface;
 
 Interpretation:
 
@@ -85,8 +110,9 @@ Interpretation:
   evidence, and repo-wide QA evidence as separate signals;
 - do not promote the repo to broad operational-readiness wording from the
   green validators alone without matrix execution on real routers;
-- carry the router package-management gap forward explicitly in future
-  handoffs until product code exists for it.
+- carry the remaining router package-management boundary forward
+  explicitly in future handoffs until stronger automatic detection or
+  policy-driven fleet code exists for it.
 
 Next safe tasks for the successor
 ---------------------------------
@@ -99,9 +125,11 @@ Next safe tasks for the successor
    - runbooks for apply, halt, rollback, and incident response;
    - exact evidence threshold needed before any stronger readiness claim.
 
-2. Decide separately whether router package-management belongs in scope.
-   If yes, treat it as new product work rather than as part of the current
-   config-only surface.
+2. Decide separately whether automatic version detection, background
+   polling, or policy-driven fleet router package-management belongs in
+   scope beyond the current per-device plus explicit-list operator
+   surface. If yes, treat it as new product work rather than as part of
+   the current narrow admin workflow.
 3. Keep the support matrix, architecture guidance, implementation plan,
    and workspace status docs aligned if code truth changes.
 
@@ -112,8 +140,8 @@ Do-not-start list
 - live router execution / publication worker claims;
 - rollback execution claims;
 - router-facing baseline or rollout APIs;
-- wording that hides the current config-only boundary or invents router
-  package-upgrade support.
+- wording that hides the current device-bound boundary or invents
+  automatic version detection / autonomous fleet package policy support.
 
 Fast restart order
 ------------------
@@ -141,7 +169,7 @@ Primary code touchpoints for current truth
 - ``plugins/python/openwisp_vpn_plugin/safety.py``
 - ``plugins/python/openwisp_vpn_plugin/admin.py``
 - ``plugins/python/openwisp_vpn_plugin/tests.py``
-- ``plugins/python/openwisp_vpn_plugin/migrations/0015`` through ``0022``
+- ``plugins/python/openwisp_vpn_plugin/migrations/0015`` through ``0026``
 
 Handoff rule
 ------------

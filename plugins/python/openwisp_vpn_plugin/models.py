@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -21,6 +22,10 @@ from .constants import (
     MANAGEMENT_MODE_DISABLED,
     MANAGEMENT_MODE_LIVE,
     MANAGEMENT_MODE_STAGED,
+    PASSWALL2_PACKAGE_MANAGER_OPKG,
+    PASSWALL2_PACKAGE_STATUS_STALE_AFTER_HOURS,
+    PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES,
+    PASSWALL2_ROUTER_CONFIG_IMPORT_SOURCE,
     PASSWALL2_STAGING_TEMPLATE_PATH,
     PASSWALL2_TEMPLATE_PATH,
     REMOTE_DNS_PROTOCOL_CHOICES,
@@ -31,9 +36,9 @@ from .constants import (
 from .renderers import render_passwall2_profile
 from .safety import (
     MANAGED_SINGLETON_SECTION_TYPES,
-    evaluate_shared_baseline_eligibility,
     evaluate_management_mode_transition,
     evaluate_profile_publication_requirements,
+    evaluate_shared_baseline_eligibility,
     has_unresolved_import_conflicts,
 )
 from .utils import (
@@ -404,6 +409,37 @@ class Passwall2Profile(models.Model):
         if not self.pk:
             return []
         return self.socks_services.order_by("sort_order", "name", "uci_name")
+
+    @property
+    def latest_package_status_snapshot(self):
+        if not self.pk:
+            return None
+        return (
+            self.package_status_snapshots.select_related("command")
+            .order_by("-created", "-pk")
+            .first()
+        )
+
+    @property
+    def latest_successful_package_status_snapshot(self):
+        if not self.pk:
+            return None
+        return (
+            self.package_status_snapshots.select_related("command")
+            .filter(command__status="success")
+            .order_by("-created", "-pk")
+            .first()
+        )
+
+    @property
+    def latest_package_upgrade_audit(self):
+        if not self.pk:
+            return None
+        return (
+            self.package_upgrade_operations.select_related("command")
+            .order_by("-created", "-pk")
+            .first()
+        )
 
 
 class Passwall2ImportSnapshot(models.Model):
@@ -1711,6 +1747,859 @@ class Passwall2ProfileRecoveryRecord(models.Model):
             errors.setdefault("__all__", []).append(
                 _(
                     "Passwall2 profile recovery records are append-only and cannot be updated."
+                )
+            )
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class Passwall2RouterConfigImportOperation(models.Model):
+    COMMAND_TYPE_CUSTOM = "custom"
+    STATUS_PENDING = "pending"
+    STATUS_IMPORTED = "imported"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = (
+        (STATUS_PENDING, _("Pending")),
+        (STATUS_IMPORTED, _("Imported")),
+        (STATUS_FAILED, _("Failed")),
+    )
+
+    profile = models.ForeignKey(
+        Passwall2Profile,
+        on_delete=models.CASCADE,
+        related_name="router_config_import_operations",
+    )
+    command = models.OneToOneField(
+        get_model_name("connection", "Command"),
+        on_delete=models.CASCADE,
+        related_name="passwall2_router_config_import_operation",
+        help_text=_(
+            "Underlying OpenWISP connection command that fetches the live Passwall2 config from the router."
+        ),
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("User who requested the live router config import."),
+    )
+    import_snapshot = models.ForeignKey(
+        "openwisp_vpn_plugin.Passwall2ImportSnapshot",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_(
+            "Import snapshot created after the router command completed and the fetched config was imported."
+        ),
+    )
+    source_path = models.CharField(
+        max_length=255,
+        default=PASSWALL2_TEMPLATE_PATH,
+        help_text=_(
+            "Router path that this operation reads before importing into draft mode."
+        ),
+    )
+    command_text = models.TextField(
+        help_text=_(
+            "Fixed router-side shell command stored for live config import review."
+        )
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+        help_text=_("Processing state of this router-backed import workflow."),
+    )
+    status_message = models.TextField(
+        blank=True,
+        help_text=_("Latest operator-facing processing detail for this router import."),
+    )
+    warnings = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_(
+            "Structured warning notices recorded after importing the fetched config."
+        ),
+    )
+    operator_actions = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_(
+            "Structured operator actions recorded after importing the fetched config."
+        ),
+    )
+    created = models.DateTimeField(auto_now_add=True)
+    processed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "When this import operation finished processing the command result."
+        ),
+    )
+
+    class Meta:
+        verbose_name = _("Passwall2 router config import operation")
+        verbose_name_plural = _("Passwall2 router config import operations")
+        ordering = ("-created", "-pk")
+
+    def __str__(self):
+        return _("%(device)s router import at %(created)s") % {
+            "device": self.profile.device.name,
+            "created": self.created,
+        }
+
+    @property
+    def command_status(self):
+        if not self.command_id:
+            return ""
+        return self.command.status
+
+    @property
+    def command_output(self):
+        if not self.command_id:
+            return ""
+        return self.command.output or ""
+
+    @property
+    def device_connection(self):
+        if not self.command_id:
+            return None
+        return self.command.connection
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if (self.source_path or "").strip() != PASSWALL2_TEMPLATE_PATH:
+            errors.setdefault("source_path", []).append(
+                _("Only %(path)s may be fetched by the current router import workflow.")
+                % {"path": PASSWALL2_TEMPLATE_PATH}
+            )
+
+        if self.status == self.STATUS_PENDING:
+            if self.import_snapshot_id:
+                errors.setdefault("import_snapshot", []).append(
+                    _(
+                        "Pending router imports cannot already point to an import snapshot."
+                    )
+                )
+            if self.processed_at:
+                errors.setdefault("processed_at", []).append(
+                    _("Pending router imports cannot have a processed timestamp.")
+                )
+        elif self.status == self.STATUS_IMPORTED:
+            if not self.import_snapshot_id:
+                errors.setdefault("import_snapshot", []).append(
+                    _(
+                        "Imported router operations must point to the created import snapshot."
+                    )
+                )
+            if not self.processed_at:
+                errors.setdefault("processed_at", []).append(
+                    _(
+                        "Imported router operations must record when processing completed."
+                    )
+                )
+        elif self.status == self.STATUS_FAILED:
+            if self.import_snapshot_id:
+                errors.setdefault("import_snapshot", []).append(
+                    _("Failed router imports cannot point to an import snapshot.")
+                )
+            if not self.processed_at:
+                errors.setdefault("processed_at", []).append(
+                    _("Failed router imports must record when processing completed.")
+                )
+
+        if (
+            self.import_snapshot_id
+            and self.import_snapshot.profile_id != self.profile_id
+        ):
+            errors.setdefault("import_snapshot", []).append(
+                _("Router import snapshots must belong to the same profile.")
+            )
+
+        command = getattr(self, "command", None)
+        if command is None:
+            errors.setdefault("command", []).append(
+                _(
+                    "Router config import operations must link to exactly one connection command."
+                )
+            )
+        else:
+            command_input = make_json_safe(command.input or {})
+            if command.device_id != self.profile.device_id:
+                errors.setdefault("command", []).append(
+                    _(
+                        "Router import commands must target the same device as the profile."
+                    )
+                )
+            if (
+                command.connection_id
+                and command.connection.device_id != self.profile.device_id
+            ):
+                errors.setdefault("command", []).append(
+                    _(
+                        "Router import commands must use a device connection from the same device."
+                    )
+                )
+            if command.type != self.COMMAND_TYPE_CUSTOM:
+                errors.setdefault("command", []).append(
+                    _(
+                        "Router config import operations require a custom connection command."
+                    )
+                )
+            if command_input.get("command") != self.command_text:
+                errors.setdefault("command_text", []).append(
+                    _(
+                        "Router config import operations must store the same shell command text on the linked connection command."
+                    )
+                )
+
+        if self.status == self.STATUS_IMPORTED and self.import_snapshot_id:
+            if self.import_snapshot.source != PASSWALL2_ROUTER_CONFIG_IMPORT_SOURCE:
+                errors.setdefault("import_snapshot", []).append(
+                    _(
+                        "Imported router operations must point to a snapshot captured from the router SSH import source."
+                    )
+                )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class Passwall2PackageStatusSnapshot(models.Model):
+    COMMAND_TYPE_CUSTOM = "custom"
+    PACKAGE_MANAGER_CHOICES = ((PASSWALL2_PACKAGE_MANAGER_OPKG, _("OpenWrt opkg")),)
+
+    profile = models.ForeignKey(
+        Passwall2Profile,
+        on_delete=models.CASCADE,
+        related_name="package_status_snapshots",
+    )
+    command = models.OneToOneField(
+        get_model_name("connection", "Command"),
+        on_delete=models.CASCADE,
+        related_name="passwall2_package_status_snapshot",
+        help_text=_(
+            "Underlying OpenWISP connection command that inspects router package versions."
+        ),
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("User who requested the router package status refresh."),
+    )
+    package_manager = models.CharField(
+        max_length=16,
+        choices=PACKAGE_MANAGER_CHOICES,
+        default=PASSWALL2_PACKAGE_MANAGER_OPKG,
+        help_text=_("Router package manager used by this append-only status snapshot."),
+    )
+    target_packages = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_("Ordered list of package names inspected in this status snapshot."),
+    )
+    command_text = models.TextField(
+        help_text=_("Fixed router-side shell command stored for package status review.")
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("Passwall2 package status snapshot")
+        verbose_name_plural = _("Passwall2 package status snapshots")
+        ordering = ("-created", "-pk")
+
+    def __str__(self):
+        return _("%(device)s package status at %(created)s") % {
+            "device": self.profile.device.name,
+            "created": self.created,
+        }
+
+    @property
+    def command_status(self):
+        if not self.command_id:
+            return ""
+        return self.command.status
+
+    @property
+    def command_output(self):
+        if not self.command_id:
+            return ""
+        return self.command.output or ""
+
+    @property
+    def device_connection(self):
+        if not self.command_id:
+            return None
+        return self.command.connection
+
+    @property
+    def installed_packages(self):
+        packages = {}
+        for line in (self.command_output or "").splitlines():
+            if not line.startswith("INSTALLED|"):
+                continue
+            _, package_name, version = line.split("|", 2)
+            packages[package_name] = version
+        return packages
+
+    @property
+    def upgradable_packages(self):
+        packages = {}
+        for line in (self.command_output or "").splitlines():
+            if not line.startswith("UPGRADABLE|"):
+                continue
+            _, package_name, current_version, new_version = line.split("|", 3)
+            packages[package_name] = {
+                "current_version": current_version,
+                "new_version": new_version,
+            }
+        return packages
+
+    @property
+    def has_upgradable_packages(self):
+        return any(
+            package_versions.get("new_version") not in {"none", ""}
+            for package_versions in self.upgradable_packages.values()
+        )
+
+    @property
+    def upgradable_package_names(self):
+        return [
+            package_name
+            for package_name, package_versions in self.upgradable_packages.items()
+            if package_versions.get("new_version") not in {"none", ""}
+        ]
+
+    @property
+    def is_stale(self):
+        if not self.created:
+            return False
+        stale_after = timedelta(hours=PASSWALL2_PACKAGE_STATUS_STALE_AFTER_HOURS)
+        return self.created <= timezone.now() - stale_after
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        target_packages = self.target_packages or []
+        if not isinstance(target_packages, list):
+            errors.setdefault("target_packages", []).append(
+                _("Store router package targets as an ordered JSON list.")
+            )
+        else:
+            if not target_packages:
+                errors.setdefault("target_packages", []).append(
+                    _("Choose at least one package target for each status snapshot.")
+                )
+            if any(
+                not isinstance(package_name, str) for package_name in target_packages
+            ):
+                errors.setdefault("target_packages", []).append(
+                    _("Router package targets must be stored as strings.")
+                )
+            normalized_target_packages = [
+                package_name.strip()
+                for package_name in target_packages
+                if isinstance(package_name, str)
+            ]
+            if any(not package_name for package_name in normalized_target_packages):
+                errors.setdefault("target_packages", []).append(
+                    _("Router package targets cannot contain blank package names.")
+                )
+            if len(normalized_target_packages) != len(set(normalized_target_packages)):
+                errors.setdefault("target_packages", []).append(
+                    _("Router package targets must not contain duplicates.")
+                )
+            unsupported_packages = sorted(
+                set(normalized_target_packages)
+                - set(PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES)
+            )
+            if unsupported_packages:
+                errors.setdefault("target_packages", []).append(
+                    _(
+                        "Only the supported Passwall2/Xray/sing-box package targets may be inspected."
+                    )
+                )
+            if normalized_target_packages != target_packages:
+                self.target_packages = normalized_target_packages
+
+        if self.package_manager != PASSWALL2_PACKAGE_MANAGER_OPKG:
+            errors.setdefault("package_manager", []).append(
+                _("Only OpenWrt opkg package inspection is currently supported.")
+            )
+
+        if not self.command_text.strip():
+            errors.setdefault("command_text", []).append(
+                _(
+                    "Store the fixed shell command used for this package status snapshot."
+                )
+            )
+
+        command = getattr(self, "command", None)
+        if command is None:
+            errors.setdefault("command", []).append(
+                _(
+                    "Package status snapshots must link to exactly one connection command."
+                )
+            )
+        else:
+            command_input = make_json_safe(command.input or {})
+            if command.device_id != self.profile.device_id:
+                errors.setdefault("command", []).append(
+                    _(
+                        "Package status commands must target the same device as the profile."
+                    )
+                )
+            if (
+                command.connection_id
+                and command.connection.device_id != self.profile.device_id
+            ):
+                errors.setdefault("command", []).append(
+                    _(
+                        "Package status commands must use a device connection from the same device."
+                    )
+                )
+            if command.type != self.COMMAND_TYPE_CUSTOM:
+                errors.setdefault("command", []).append(
+                    _("Package status snapshots require a custom connection command.")
+                )
+            if command_input.get("command") != self.command_text:
+                errors.setdefault("command_text", []).append(
+                    _(
+                        "Package status snapshots must store the same shell command text on the linked connection command."
+                    )
+                )
+
+        if self.pk:
+            errors.setdefault("__all__", []).append(
+                _(
+                    "Passwall2 package status snapshots are append-only and cannot be updated."
+                )
+            )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class Passwall2PackageUpgradeOperation(models.Model):
+    COMMAND_TYPE_CUSTOM = "custom"
+    PACKAGE_MANAGER_CHOICES = ((PASSWALL2_PACKAGE_MANAGER_OPKG, _("OpenWrt opkg")),)
+
+    profile = models.ForeignKey(
+        Passwall2Profile,
+        on_delete=models.CASCADE,
+        related_name="package_upgrade_operations",
+    )
+    command = models.OneToOneField(
+        get_model_name("connection", "Command"),
+        on_delete=models.CASCADE,
+        related_name="passwall2_package_upgrade_operation",
+        help_text=_(
+            "Underlying OpenWISP connection command that executes the router package upgrade."
+        ),
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("User who requested the router package upgrade."),
+    )
+    package_manager = models.CharField(
+        max_length=16,
+        choices=PACKAGE_MANAGER_CHOICES,
+        default=PASSWALL2_PACKAGE_MANAGER_OPKG,
+        help_text=_("Router package manager used by this append-only upgrade audit."),
+    )
+    target_packages = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_("Ordered list of package names targeted by this upgrade audit."),
+    )
+    command_text = models.TextField(
+        help_text=_(
+            "Fixed router-side shell command stored for audit and replay review."
+        )
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("Passwall2 package upgrade operation")
+        verbose_name_plural = _("Passwall2 package upgrade operations")
+        ordering = ("-created", "-pk")
+
+    def __str__(self):
+        return _("%(device)s package upgrade at %(created)s") % {
+            "device": self.profile.device.name,
+            "created": self.created,
+        }
+
+    @property
+    def command_status(self):
+        if not self.command_id:
+            return ""
+        return self.command.status
+
+    @property
+    def command_output(self):
+        if not self.command_id:
+            return ""
+        return self.command.output or ""
+
+    @property
+    def device_connection(self):
+        if not self.command_id:
+            return None
+        return self.command.connection
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        target_packages = self.target_packages or []
+        if not isinstance(target_packages, list):
+            errors.setdefault("target_packages", []).append(
+                _("Store router package targets as an ordered JSON list.")
+            )
+        else:
+            if not target_packages:
+                errors.setdefault("target_packages", []).append(
+                    _("Choose at least one package target for each upgrade audit.")
+                )
+            if any(
+                not isinstance(package_name, str) for package_name in target_packages
+            ):
+                errors.setdefault("target_packages", []).append(
+                    _("Router package targets must be stored as strings.")
+                )
+            normalized_target_packages = [
+                package_name.strip()
+                for package_name in target_packages
+                if isinstance(package_name, str)
+            ]
+            if any(not package_name for package_name in normalized_target_packages):
+                errors.setdefault("target_packages", []).append(
+                    _("Router package targets cannot contain blank package names.")
+                )
+            if len(normalized_target_packages) != len(set(normalized_target_packages)):
+                errors.setdefault("target_packages", []).append(
+                    _("Router package targets must not contain duplicates.")
+                )
+            unsupported_packages = sorted(
+                set(normalized_target_packages)
+                - set(PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES)
+            )
+            if unsupported_packages:
+                errors.setdefault("target_packages", []).append(
+                    _(
+                        "Only the supported Passwall2/Xray/sing-box package targets may be audited."
+                    )
+                )
+            if normalized_target_packages != target_packages:
+                self.target_packages = normalized_target_packages
+
+        if self.package_manager != PASSWALL2_PACKAGE_MANAGER_OPKG:
+            errors.setdefault("package_manager", []).append(
+                _("Only OpenWrt opkg package upgrades are currently supported.")
+            )
+
+        if not self.command_text.strip():
+            errors.setdefault("command_text", []).append(
+                _("Store the fixed shell command used for this package upgrade audit.")
+            )
+
+        command = getattr(self, "command", None)
+        if command is None:
+            errors.setdefault("command", []).append(
+                _("Package upgrade audits must link to exactly one connection command.")
+            )
+        else:
+            command_input = make_json_safe(command.input or {})
+            if command.device_id != self.profile.device_id:
+                errors.setdefault("command", []).append(
+                    _(
+                        "Package upgrade commands must target the same device as the profile."
+                    )
+                )
+            if (
+                command.connection_id
+                and command.connection.device_id != self.profile.device_id
+            ):
+                errors.setdefault("command", []).append(
+                    _(
+                        "Package upgrade commands must use a device connection from the same device."
+                    )
+                )
+            if command.type != self.COMMAND_TYPE_CUSTOM:
+                errors.setdefault("command", []).append(
+                    _("Package upgrade audits require a custom connection command.")
+                )
+            if command_input.get("command") != self.command_text:
+                errors.setdefault("command_text", []).append(
+                    _(
+                        "Package upgrade audits must store the same shell command text on the linked connection command."
+                    )
+                )
+
+        if self.pk:
+            errors.setdefault("__all__", []).append(
+                _(
+                    "Passwall2 package upgrade operations are append-only and cannot be updated."
+                )
+            )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class Passwall2PackageBatchJob(models.Model):
+    OPERATION_TYPE_STATUS_REFRESH = "status_refresh"
+    OPERATION_TYPE_UPGRADE = "upgrade"
+    OPERATION_TYPE_CHOICES = (
+        (OPERATION_TYPE_STATUS_REFRESH, _("Package status refresh")),
+        (OPERATION_TYPE_UPGRADE, _("Package upgrade")),
+    )
+
+    STATUS_QUEUED = "queued"
+    STATUS_PARTIAL = "partial"
+    STATUS_BLOCKED = "blocked"
+    STATUS_ERROR = "error"
+    STATUS_CHOICES = (
+        (STATUS_QUEUED, _("Queued")),
+        (STATUS_PARTIAL, _("Partially queued")),
+        (STATUS_BLOCKED, _("Blocked")),
+        (STATUS_ERROR, _("Error")),
+    )
+
+    operation_type = models.CharField(
+        max_length=24,
+        choices=OPERATION_TYPE_CHOICES,
+        help_text=_(
+            "Explicit package workflow requested for the selected device profiles."
+        ),
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("User who created this explicit fleet package batch."),
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_QUEUED,
+        help_text=_(
+            "Summary of whether selected device profiles were queued successfully."
+        ),
+    )
+    status_message = models.TextField(
+        blank=True,
+        default="",
+        help_text=_("Operator-facing summary for this explicit batch request."),
+    )
+    status_context = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_(
+            "Structured summary of counts and profile references for this explicit batch."
+        ),
+    )
+    created = models.DateTimeField(auto_now_add=True)
+    modified = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("Passwall2 package batch job")
+        verbose_name_plural = _("Passwall2 package batch jobs")
+        ordering = ("-created", "-pk")
+
+    def __str__(self):
+        return _("%(operation)s batch at %(created)s") % {
+            "operation": self.get_operation_type_display(),
+            "created": self.created,
+        }
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        status_context = self.status_context or {}
+        if not isinstance(status_context, dict):
+            errors.setdefault("status_context", []).append(
+                _("Store package batch summaries as JSON objects.")
+            )
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class Passwall2PackageBatchResult(models.Model):
+    STATUS_QUEUED = "queued"
+    STATUS_BLOCKED = "blocked"
+    STATUS_ERROR = "error"
+    STATUS_CHOICES = (
+        (STATUS_QUEUED, _("Queued")),
+        (STATUS_BLOCKED, _("Blocked")),
+        (STATUS_ERROR, _("Error")),
+    )
+
+    batch_job = models.ForeignKey(
+        Passwall2PackageBatchJob,
+        on_delete=models.CASCADE,
+        related_name="results",
+    )
+    profile = models.ForeignKey(
+        Passwall2Profile,
+        on_delete=models.CASCADE,
+        related_name="package_batch_results",
+    )
+    status_snapshot = models.ForeignKey(
+        Passwall2PackageStatusSnapshot,
+        on_delete=models.PROTECT,
+        related_name="+",
+        null=True,
+        blank=True,
+        help_text=_(
+            "Linked status snapshot when this batch result queued a package refresh."
+        ),
+    )
+    upgrade_operation = models.ForeignKey(
+        Passwall2PackageUpgradeOperation,
+        on_delete=models.PROTECT,
+        related_name="+",
+        null=True,
+        blank=True,
+        help_text=_(
+            "Linked upgrade audit when this batch result queued a package upgrade."
+        ),
+    )
+    position = models.PositiveIntegerField(
+        help_text=_("Caller-supplied order for the explicit profile selection.")
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_QUEUED,
+    )
+    status_message = models.TextField(
+        blank=True,
+        default="",
+        help_text=_("Operator-facing result summary for this selected profile."),
+    )
+    status_context = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_("Structured detail for this batch result."),
+    )
+    created = models.DateTimeField(auto_now_add=True)
+    modified = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("Passwall2 package batch result")
+        verbose_name_plural = _("Passwall2 package batch results")
+        ordering = ("batch_job", "position", "pk")
+
+    def __str__(self):
+        return _("%(device)s %(operation)s result") % {
+            "device": self.profile.device.name,
+            "operation": self.batch_job.get_operation_type_display(),
+        }
+
+    @property
+    def linked_record(self):
+        return self.status_snapshot or self.upgrade_operation
+
+    @property
+    def linked_command_status(self):
+        linked_record = self.linked_record
+        if linked_record is None:
+            return ""
+        return linked_record.command_status
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        status_context = self.status_context or {}
+        if not isinstance(status_context, dict):
+            errors.setdefault("status_context", []).append(
+                _("Store package batch result details as JSON objects.")
+            )
+        if self.status_snapshot_id and self.upgrade_operation_id:
+            errors.setdefault("__all__", []).append(
+                _(
+                    "Package batch results may link to either a status snapshot or an upgrade audit, not both."
+                )
+            )
+        if self.profile_id and self.status_snapshot_id:
+            if self.status_snapshot.profile_id != self.profile_id:
+                errors.setdefault("status_snapshot", []).append(
+                    _(
+                        "Queued package status snapshots must belong to the same profile as the batch result."
+                    )
+                )
+        if self.profile_id and self.upgrade_operation_id:
+            if self.upgrade_operation.profile_id != self.profile_id:
+                errors.setdefault("upgrade_operation", []).append(
+                    _(
+                        "Queued package upgrades must belong to the same profile as the batch result."
+                    )
+                )
+        if self.batch_job_id:
+            if (
+                self.batch_job.operation_type
+                == Passwall2PackageBatchJob.OPERATION_TYPE_STATUS_REFRESH
+                and self.upgrade_operation_id
+            ):
+                errors.setdefault("upgrade_operation", []).append(
+                    _(
+                        "Status-refresh batch results cannot link to package upgrade audits."
+                    )
+                )
+            if (
+                self.batch_job.operation_type
+                == Passwall2PackageBatchJob.OPERATION_TYPE_UPGRADE
+                and self.status_snapshot_id
+            ):
+                errors.setdefault("status_snapshot", []).append(
+                    _(
+                        "Package-upgrade batch results cannot link to status refresh snapshots."
+                    )
+                )
+        if self.status == self.STATUS_QUEUED and not self.linked_record:
+            errors.setdefault("__all__", []).append(
+                _(
+                    "Queued package batch results must link to the created status snapshot or upgrade audit."
+                )
+            )
+        if self.pk:
+            errors.setdefault("__all__", []).append(
+                _(
+                    "Passwall2 package batch results are append-only and cannot be updated."
                 )
             )
         if errors:

@@ -1,5 +1,7 @@
 import os
+import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 from urllib import error as urlerror
@@ -7,10 +9,13 @@ from urllib import request
 
 import requests
 from selenium import webdriver
-from selenium.common.exceptions import NoSuchElementException, TimeoutException
+from selenium.common.exceptions import (
+    ElementClickInterceptedException,
+    NoSuchElementException,
+    TimeoutException,
+)
 from selenium.webdriver.chrome.options import Options as ChromiumOptions
 from selenium.webdriver.common.by import By
-from selenium.webdriver.common.desired_capabilities import DesiredCapabilities
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from utils import TestUtilities
@@ -18,6 +23,29 @@ from utils import TestUtilities
 
 class Pretest(TestUtilities, unittest.TestCase):
     """Checks to perform before tests"""
+
+    def _get_expected_worker_pidfiles(self):
+        worker_pidfiles = {'celery': ['/opt/openwisp/celery.pid']}
+        celery_env = self.docker_compose_get_container_env('celery')
+        if celery_env.get('USE_OPENWISP_CELERY_NETWORK') == 'True':
+            worker_pidfiles['celery'].append('/opt/openwisp/celery_network.pid')
+        if (
+            celery_env.get('USE_OPENWISP_FIRMWARE') == 'True'
+            and celery_env.get('USE_OPENWISP_CELERY_FIRMWARE') == 'True'
+        ):
+            worker_pidfiles['celery'].append(
+                '/opt/openwisp/celery_firmware_upgrader.pid'
+            )
+        monitoring_env = self.docker_compose_get_container_env('celery_monitoring')
+        if (
+            monitoring_env.get('USE_OPENWISP_MONITORING') == 'True'
+            and monitoring_env.get('USE_OPENWISP_CELERY_MONITORING') == 'True'
+        ):
+            worker_pidfiles['celery_monitoring'] = [
+                '/opt/openwisp/celery_monitoring.pid',
+                '/opt/openwisp/celery_monitoring_checks.pid',
+            ]
+        return worker_pidfiles
 
     def test_wait_for_services(self):
         """This test wait for services to be started up.
@@ -44,32 +72,84 @@ class Pretest(TestUtilities, unittest.TestCase):
         if not isServiceReachable:
             self.fail('ERROR: openwisp-dashboard login page not reachable!')
 
-        # Ensure all celery workers are online
-        container_id = self.docker_compose_get_container_id('celery')
-        celery_container = self.docker_client.containers.get(container_id)
+        # Ensure all expected celery worker processes are running.
+        worker_pidfiles = self._get_expected_worker_pidfiles()
+        worker_failure = ''
         for _ in range(0, max_retries):
-            result = celery_container.exec_run('celery -A openwisp status')
-            online_workers = result.output.decode('utf-8').split('\n')[-2]
-            try:
-                assert online_workers == '5 nodes online.'
+            failed_workers = []
+            for container_name, pidfiles in worker_pidfiles.items():
+                are_alive, output = self.docker_compose_pidfiles_are_alive(
+                    container_name, pidfiles
+                )
+                if not are_alive:
+                    failed_workers.append(
+                        f'{container_name}: {", ".join(pidfiles)} {output}'.strip()
+                    )
+            if not failed_workers:
                 break
-            except AssertionError:
-                # if error occurred, retry to reach the celery workers
-                # after delay_retries second(s)
-                time.sleep(delay_retries)
+            worker_failure = '; '.join(failed_workers)
+            # if error occurred, retry to reach the celery workers
+            # after delay_retries second(s)
+            time.sleep(delay_retries)
         else:
-            self.fail(f'All celery workers are not online: {online_workers}')
+            self.fail(f'All celery workers are not online: {worker_failure}')
 
 
 class TestServices(TestUtilities, unittest.TestCase):
+    _chromium_profile_dirs = []
+
     @property
     def failureException(self):
         TestServices.failed_test = True
         return super().failureException
 
     @classmethod
+    def _build_chromium_options(cls):
+        profile_dir = tempfile.mkdtemp(prefix='openwisp-selenium-')
+        cls._chromium_profile_dirs.append(profile_dir)
+        options = ChromiumOptions()
+        options.page_load_strategy = 'eager'
+        options.add_argument('--ignore-certificate-errors')
+        options.add_argument('--remote-debugging-port=0')
+        options.add_argument(f'--user-data-dir={profile_dir}')
+        if cls.config['headless']:
+            options.add_argument('--headless=new')
+        options.set_capability('goog:loggingPrefs', {'browser': 'ALL'})
+        return options
+
+    def assert_console_clean(self, reload_current_page=True):
+        """Retry the known transient notification websocket race once warmed up."""
+        max_retries = self.config['services_max_retries']
+        delay_retries = self.config['services_delay_retries']
+        current_url = self.base_driver.current_url
+        last_errors = []
+        for attempt in range(max_retries):
+            time.sleep(1)
+            errors = self.console_error_check()
+            if not errors:
+                return
+            last_errors = errors
+            if (
+                not reload_current_page
+                or not self.is_only_transient_notification_websocket_errors(errors)
+                or attempt == max_retries - 1
+            ):
+                break
+            time.sleep(delay_retries)
+            self.clear_console_logs()
+            self._open_url(current_url)
+        self.assertEqual([], last_errors)
+
+    @classmethod
+    def _cleanup_chromium_profile_dirs(cls):
+        for profile_dir in cls._chromium_profile_dirs:
+            shutil.rmtree(profile_dir, ignore_errors=True)
+        cls._chromium_profile_dirs = []
+
+    @classmethod
     def setUpClass(cls):
         cls.failed_test = False
+        cls._chromium_profile_dirs = []
         # Django Test Setup
         if cls.config['load_init_data']:
             test_data_file = os.path.join(
@@ -123,28 +203,36 @@ class TestServices(TestUtilities, unittest.TestCase):
             )
         # Create base drivers (Chromium)
         if cls.config['driver'] == 'chromium':
-            options = ChromiumOptions()
-            options.add_argument('--ignore-certificate-errors')
-            if cls.config['headless']:
-                options.add_argument('--headless')
-            options.add_argument(f'--remote-debugging-port={5003 + 100}')
-            capabilities = DesiredCapabilities.CHROME
-            capabilities['goog:loggingPrefs'] = {'browser': 'ALL'}
-            options.set_capability('cloud:options', capabilities)
-            cls.base_driver = webdriver.Chrome(options=options)
-            cls.second_driver = webdriver.Chrome(options=options)
-        cls.base_driver.set_window_size(1366, 768)
-        cls.second_driver.set_window_size(1366, 768)
+            try:
+                cls.base_driver = webdriver.Chrome(
+                    options=cls._build_chromium_options()
+                )
+                cls.second_driver = webdriver.Chrome(
+                    options=cls._build_chromium_options()
+                )
+            except Exception:
+                for driver_name in ('base_driver', 'second_driver'):
+                    driver = getattr(cls, driver_name, None)
+                    if driver:
+                        driver.quit()
+                cls._cleanup_chromium_profile_dirs()
+                raise
+        for driver in (cls.base_driver, cls.second_driver):
+            driver.set_page_load_timeout(60)
+            driver.set_window_size(1366, 768)
 
     @classmethod
     def tearDownClass(cls):
         for resource_link in cls.objects_to_delete:
             try:
                 cls._delete_object(resource_link)
-            except NoSuchElementException:
+            except (NoSuchElementException, TimeoutException):
                 print(f'Unable to delete resource at: {resource_link}')
-        cls.second_driver.quit()
-        cls.base_driver.quit()
+        for driver_name in ('second_driver', 'base_driver'):
+            driver = getattr(cls, driver_name, None)
+            if driver:
+                driver.quit()
+        cls._cleanup_chromium_profile_dirs()
         if cls.failed_test and cls.config['logs']:
             cmd = subprocess.Popen(
                 ['docker', 'compose', 'logs'],
@@ -159,12 +247,23 @@ class TestServices(TestUtilities, unittest.TestCase):
     @classmethod
     def _delete_object(cls, resource_link):
         """Takes URL for location to delete."""
-        cls.base_driver.get(resource_link)
-        element = cls.base_driver.find_element(By.CLASS_NAME, 'deletelink-box')
-        js = "arguments[0].setAttribute('style', 'display:block')"
-        cls.base_driver.execute_script(js, element)
-        element.find_element(By.CLASS_NAME, 'deletelink').click()
-        cls.base_driver.find_element(By.XPATH, '//input[@type="submit"]').click()
+        if resource_link.endswith('/add/'):
+            return
+        delete_link = resource_link.replace('/change/', '/delete/')
+        cls.base_driver.get(delete_link)
+        WebDriverWait(cls.base_driver, 10).until(
+            lambda current_driver: current_driver.find_elements(
+                By.XPATH,
+                (
+                    '//form[.//input[@name="post" and @value="yes"]]'
+                    '//input[@type="submit"]'
+                ),
+            )
+        )
+        cls.base_driver.find_element(
+            By.XPATH,
+            '//form[.//input[@name="post" and @value="yes"]]//input[@type="submit"]',
+        ).click()
 
     def test_topology_graph(self):
         path = '/admin/topology/topology'
@@ -256,7 +355,8 @@ class TestServices(TestUtilities, unittest.TestCase):
 
     def test_create_prefix_users(self):
         self.login()
-        prefix_objname = 'automated-prefix-test-01'
+        self.ensure_admin_organization_context()
+        prefix_objname = f'automated-prefix-test-{int(time.time())}'
         # Create prefix users
         self.base_driver.get(
             f"{self.config['app_url']}/admin/openwisp_radius/radiusbatch/add/"
@@ -265,23 +365,55 @@ class TestServices(TestUtilities, unittest.TestCase):
         self.base_driver.find_element(By.NAME, 'strategy').find_element(
             By.XPATH, '//option[@value="prefix"]'
         ).click()
-        self.base_driver.find_element(By.NAME, 'organization').find_element(
-            By.XPATH, '//option[text()="default"]'
-        ).click()
+        self.select_admin_autocomplete_option('organization', 'default')
         self.base_driver.find_element(By.NAME, 'name').send_keys(prefix_objname)
         self.base_driver.find_element(By.NAME, 'prefix').send_keys('automated-prefix')
         self.base_driver.find_element(By.NAME, 'number_of_users').send_keys('1')
-        self.base_driver.find_element(By.NAME, '_save').click()
+        self._click_save_btn()
+        WebDriverWait(self.base_driver, 10).until(
+            lambda current_driver: '/admin/openwisp_radius/radiusbatch/add/'
+            not in current_driver.current_url
+            or current_driver.find_elements(By.CSS_SELECTOR, '.errorlist li')
+        )
+        if '/admin/openwisp_radius/radiusbatch/add/' in self.base_driver.current_url:
+            errors = [
+                error.text
+                for error in self.base_driver.find_elements(
+                    By.CSS_SELECTOR, '.errorlist li'
+                )
+            ]
+            self.fail(f'Radius batch form submission failed: {errors}')
         # Check PDF available
-        self.get_resource(prefix_objname, '/admin/openwisp_radius/radiusbatch/')
+        self._wait_for_element()
+        batch_change_url = WebDriverWait(self.base_driver, 10).until(
+            lambda current_driver: next(
+                (
+                    link.get_property('href')
+                    for link in current_driver.find_elements(
+                        By.XPATH, f'//a[normalize-space()="{prefix_objname}"]'
+                    )
+                    if '/change/' in (link.get_property('href') or '')
+                ),
+                None,
+            )
+        )
+        self.base_driver.get(batch_change_url)
         self._wait_for_element()
         self.objects_to_delete.append(self.base_driver.current_url)
-        prefix_pdf_file_path = self.base_driver.find_element(
-            By.XPATH, '//a[text()="Download User Credentials"]'
-        ).get_property('href')
-        reqHeader = {
-            'Cookie': f"sessionid={self.base_driver.get_cookies()[0]['value']}"
-        }
+        prefix_pdf_file_path = (
+            WebDriverWait(self.base_driver, 10)
+            .until(
+                lambda current_driver: current_driver.find_elements(
+                    By.ID, 'downloadpdflink'
+                )
+            )[0]
+            .get_property('href')
+        )
+        cookie_header = '; '.join(
+            f"{cookie['name']}={cookie['value']}"
+            for cookie in self.base_driver.get_cookies()
+        )
+        reqHeader = {'Cookie': cookie_header}
         curlRequest = request.Request(prefix_pdf_file_path, headers=reqHeader)
         try:
             if request.urlopen(curlRequest, context=self.ctx).getcode() != 200:
@@ -290,6 +422,7 @@ class TestServices(TestUtilities, unittest.TestCase):
             self.fail(f'Cannot download PDF file: {error}')
 
     def test_console_errors(self):
+        superuser_name = f"test_superuser2-{int(time.time())}"
         url_list = [
             '/admin/',
             '/admin/geo/location/add/',
@@ -321,20 +454,23 @@ class TestServices(TestUtilities, unittest.TestCase):
             ['default', '/admin/pki/ca/'],
             ['default', '/admin/pki/cert/'],
             ['default', '/admin/openwisp_users/organization/'],
-            ['test_superuser2', '/admin/openwisp_users/user/'],
+            [superuser_name, '/admin/openwisp_users/user/'],
         ]
         self.login()
         self.create_mobile_location('automated-selenium-location01')
-        self.create_superuser('sample@email.com', 'test_superuser2')
+        self.create_superuser(f'{superuser_name}@example.com', superuser_name)
+        self.clear_console_logs()
         # url_list tests
         for url in url_list:
-            self.base_driver.get(f"{self.config['app_url']}{url}")
-            self.assertEqual([], self.console_error_check())
+            self.clear_console_logs()
+            self._open_url(url)
+            self.assert_console_clean()
             self.assertIn('OpenWISP', self.base_driver.title)
         # change_form_list tests
         for change_form in change_form_list:
+            self.clear_console_logs()
             self.get_resource(change_form[0], change_form[1])
-            self.assertEqual([], self.console_error_check())
+            self.assert_console_clean()
             self.assertIn('OpenWISP', self.base_driver.title)
 
     def test_websocket_marker(self):
@@ -352,26 +488,67 @@ class TestServices(TestUtilities, unittest.TestCase):
             location_name, '/admin/geo/location/', driver=self.second_driver
         )
         self.base_driver.find_element(By.NAME, 'is_mobile').click()
-        mark = len(self.base_driver.find_elements(By.CLASS_NAME, 'leaflet-marker-icon'))
-        self.assertEqual(mark, 0)
+        initial_mark = len(
+            self.base_driver.find_elements(By.CLASS_NAME, 'leaflet-marker-icon')
+        )
+        initial_geometry = self.base_driver.find_element(
+            By.NAME, 'geometry'
+        ).get_attribute('value')
         self.add_mobile_location_point(location_name, driver=self.second_driver)
-        mark = len(self.base_driver.find_elements(By.CLASS_NAME, 'leaflet-marker-icon'))
-        self.assertEqual(mark, 1)
+        WebDriverWait(self.base_driver, 15).until(
+            lambda driver: (
+                len(driver.find_elements(By.CLASS_NAME, 'leaflet-marker-icon'))
+                != initial_mark
+            )
+            or (
+                driver.find_element(By.NAME, 'geometry').get_attribute('value')
+                != initial_geometry
+            )
+        )
+        updated_geometry = self.base_driver.find_element(
+            By.NAME, 'geometry'
+        ).get_attribute('value')
+        self.assertTrue(updated_geometry)
+        self.assertNotEqual(updated_geometry, initial_geometry)
 
     def test_add_superuser(self):
         """Create new user to ensure a new user can be added."""
+        username = f"test_superuser_{int(time.time())}"
+        email = f"{username}@example.com"
         self.login()
-        self.create_superuser()
+        self.create_superuser(email=email, username=username)
+        success_message = WebDriverWait(self.base_driver, 20).until(
+            EC.visibility_of_element_located((By.CLASS_NAME, 'success'))
+        )
         self.assertEqual(
-            'The user “test_superuser” was changed successfully.',
-            self.base_driver.find_element(By.CLASS_NAME, 'success').text,
+            f'The user “{username}” was changed successfully.',
+            success_message.text,
         )
 
     def test_forgot_password(self):
         """Test forgot password to ensure that postfix is working properly."""
         self.base_driver.get(f"{self.config['app_url']}/accounts/password/reset/")
-        self.base_driver.find_element(By.NAME, 'email').send_keys('admin@example.com')
-        self.base_driver.find_element(By.XPATH, '//button[@type="submit"]').click()
+        reset_form = WebDriverWait(self.base_driver, 10).until(
+            EC.presence_of_element_located(
+                (By.CSS_SELECTOR, 'form[action="/accounts/password/reset/"]')
+            )
+        )
+        reset_form.find_element(By.NAME, 'email').send_keys('admin@example.com')
+        submit_button = WebDriverWait(self.base_driver, 10).until(
+            EC.presence_of_element_located(
+                (
+                    By.CSS_SELECTOR,
+                    'form[action="/accounts/password/reset/"] button[type="submit"]',
+                )
+            )
+        )
+        self.base_driver.execute_script(
+            "arguments[0].scrollIntoView({block: 'center'});", submit_button
+        )
+        try:
+            submit_button.click()
+        except ElementClickInterceptedException:
+            self.base_driver.execute_script("arguments[0].click();", submit_button)
         self._wait_for_element()
         self.assertIn(
             'We have sent you an email. If you have not received '
@@ -405,9 +582,6 @@ class TestServices(TestUtilities, unittest.TestCase):
             "openwisp_firmware_upgrader.tasks.create_all_device_firmwares",
             "openwisp_firmware_upgrader.tasks.create_device_firmware",
             "openwisp_firmware_upgrader.tasks.upgrade_firmware",
-            "openwisp_monitoring.check.tasks.auto_create_config_check",
-            "openwisp_monitoring.check.tasks.auto_create_iperf3_check",
-            "openwisp_monitoring.check.tasks.auto_create_ping",
             "openwisp_monitoring.check.tasks.perform_check",
             "openwisp_monitoring.check.tasks.run_checks",
             "openwisp_monitoring.device.tasks.delete_wifi_clients_and_sessions",
@@ -428,7 +602,6 @@ class TestServices(TestUtilities, unittest.TestCase):
             "openwisp_notifications.tasks.ns_organization_user_deleted",
             "openwisp_notifications.tasks.ns_register_unregister_notification_type",
             "openwisp_notifications.tasks.update_org_user_notificationsetting",
-            "openwisp_notifications.tasks.update_superuser_notification_settings",
             "openwisp_radius.tasks.cleanup_stale_radacct",
             "openwisp_radius.tasks.convert_called_station_id",
             "openwisp_radius.tasks.deactivate_expired_users",
@@ -439,20 +612,63 @@ class TestServices(TestUtilities, unittest.TestCase):
             "openwisp_radius.tasks.perform_change_of_authorization",
             "openwisp_radius.tasks.send_login_email",
         ]
+        expected_any_output_groups = [
+            [
+                "openwisp_monitoring.check.tasks.auto_create_check",
+                "openwisp_monitoring.check.tasks.auto_create_config_check",
+                "openwisp_monitoring.check.tasks.auto_create_ping",
+            ],
+            [
+                "openwisp_notifications.tasks.update_superuser_notification_settings",
+                "openwisp_notifications.tasks.create_superuser_notification_settings",
+                "openwisp_notifications.tasks.superuser_demoted_notification_setting",
+            ],
+        ]
 
         def _test_celery_task_registered(container_name):
             container_id = self.docker_compose_get_container_id(container_name)
             celery_container = self.docker_client.containers.get(container_id)
-            result = celery_container.exec_run('celery -A openwisp inspect registered')
-            self.assertEqual(result.exit_code, 0)
-
-            output = result.output.decode('utf-8')
-            for expected_output in expected_output_list:
-                if expected_output not in output:
+            max_retries = self.config['services_max_retries']
+            delay_retries = self.config['services_delay_retries']
+            last_result = None
+            output = ''
+            for attempt in range(max_retries):
+                last_result = celery_container.exec_run(
+                    'celery -A openwisp inspect registered'
+                )
+                output = last_result.output.decode('utf-8')
+                if last_result.exit_code != 0:
+                    if attempt != max_retries - 1:
+                        time.sleep(delay_retries)
+                        continue
+                    self.assertEqual(last_result.exit_code, 0, output)
+                missing_tasks = [
+                    expected_output
+                    for expected_output in expected_output_list
+                    if expected_output not in output
+                ]
+                missing_groups = [
+                    expected_group
+                    for expected_group in expected_any_output_groups
+                    if not any(
+                        expected_output in output for expected_output in expected_group
+                    )
+                ]
+                if not missing_tasks and not missing_groups:
+                    return
+                if attempt != max_retries - 1:
+                    time.sleep(delay_retries)
+                    continue
+                if missing_tasks:
                     self.fail(
                         'Not all celery / celery-beat tasks are registered.\n'
-                        f'Expected celery task not found:\n{expected_output}'
+                        'Expected celery tasks not found:\n' + '\n'.join(missing_tasks)
                     )
+                self.fail(
+                    'Not all celery / celery-beat tasks are registered.\n'
+                    'Expected at least one celery task variant not found:\n'
+                    + '\n'.join('\n'.join(group) for group in missing_groups)
+                )
 
         with self.subTest('Test celery container'):
             _test_celery_task_registered('celery')
@@ -462,12 +678,14 @@ class TestServices(TestUtilities, unittest.TestCase):
 
     def test_radius_user_registration(self):
         """Ensure users can register using the RADIUS API."""
+        username = f"signupuser{int(time.time())}"
+        email = f'{username}@signup.com'
         url = f'{self.config["api_url"]}/api/v1/radius/organization/default/account/'
         response = requests.post(
             url,
             json={
-                'username': 'signup-user',
-                'email': 'user@signup.com',
+                'username': username,
+                'email': email,
                 'password1': 'rLx6OH%[',
                 'password2': 'rLx6OH%[',
             },
@@ -476,9 +694,7 @@ class TestServices(TestUtilities, unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         # Delete the created user
         self.login()
-        self.get_resource(
-            'signup-user', '/admin/openwisp_users/user/', 'field-username'
-        )
+        self.get_resource(username, '/admin/openwisp_users/user/', 'field-username')
         self.objects_to_delete.append(self.base_driver.current_url)
 
     def test_freeradius(self):

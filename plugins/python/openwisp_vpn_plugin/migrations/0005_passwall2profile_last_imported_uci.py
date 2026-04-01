@@ -4,9 +4,11 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('openwisp_vpn_plugin', '0004_passwall2node_uci_name_passwall2profile_raw_sections_and_more'),
+        (
+            'openwisp_vpn_plugin',
+            '0004_passwall2node_uci_name_passwall2profile_raw_sections_and_more',
+        ),
     ]
 
     operations = [
