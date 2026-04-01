@@ -3,6 +3,7 @@ services:
     image: openwisp/openwisp-dashboard:${OPENWISP_IMAGE_TAG}
     environment:
       - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - OPENWISP_RADIUS_FREERADIUS_ALLOWED_HOSTS=172.23.0.0/16
       - PYTHONPATH=/opt/openwisp/plugins/python
     volumes:
       - ./plugins/python:/opt/openwisp/plugins/python:rw
@@ -11,6 +12,7 @@ services:
     image: openwisp/openwisp-api:${OPENWISP_IMAGE_TAG}
     environment:
       - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - OPENWISP_RADIUS_FREERADIUS_ALLOWED_HOSTS=172.23.0.0/16
       - PYTHONPATH=/opt/openwisp/plugins/python
     volumes:
       - ./plugins/python:/opt/openwisp/plugins/python:rw
@@ -19,6 +21,7 @@ services:
     image: openwisp/openwisp-websocket:${OPENWISP_IMAGE_TAG}
     environment:
       - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - OPENWISP_RADIUS_FREERADIUS_ALLOWED_HOSTS=172.23.0.0/16
       - PYTHONPATH=/opt/openwisp/plugins/python
     volumes:
       - ./plugins/python:/opt/openwisp/plugins/python:rw
@@ -27,6 +30,7 @@ services:
     image: openwisp/openwisp-dashboard:${OPENWISP_IMAGE_TAG}
     environment:
       - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - OPENWISP_RADIUS_FREERADIUS_ALLOWED_HOSTS=172.23.0.0/16
       - PYTHONPATH=/opt/openwisp/plugins/python
     volumes:
       - ./plugins/python:/opt/openwisp/plugins/python:rw
@@ -35,6 +39,7 @@ services:
     image: openwisp/openwisp-dashboard:${OPENWISP_IMAGE_TAG}
     environment:
       - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - OPENWISP_RADIUS_FREERADIUS_ALLOWED_HOSTS=172.23.0.0/16
       - PYTHONPATH=/opt/openwisp/plugins/python
     volumes:
       - ./plugins/python:/opt/openwisp/plugins/python:rw
@@ -43,6 +48,7 @@ services:
     image: openwisp/openwisp-dashboard:${OPENWISP_IMAGE_TAG}
     environment:
       - ENABLE_OPENWISP_VPN_PLUGIN=True
+      - OPENWISP_RADIUS_FREERADIUS_ALLOWED_HOSTS=172.23.0.0/16
       - PYTHONPATH=/opt/openwisp/plugins/python
     volumes:
       - ./plugins/python:/opt/openwisp/plugins/python:rw

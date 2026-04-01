@@ -4,7 +4,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('openwisp_vpn_plugin', '0002_remove_passwall2profile_access_mode_and_more'),
     ]
@@ -13,11 +12,24 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='passwall2profile',
             name='management_mode',
-            field=models.CharField(choices=[('disabled', 'Draft only, do not publish to the router'), ('staged', 'Publish to a safe staging file on the router'), ('live', 'Replace /etc/config/passwall2 on the router')], default='disabled', help_text='Safe default is draft-only. Use staging first before allowing OpenWISP to replace the live Passwall2 config.', max_length=16),
+            field=models.CharField(
+                choices=[
+                    ('disabled', 'Draft only, do not publish to the router'),
+                    ('staged', 'Publish to a safe staging file on the router'),
+                    ('live', 'Replace /etc/config/passwall2 on the router'),
+                ],
+                default='disabled',
+                help_text='Safe default is draft-only. Use staging first before allowing OpenWISP to replace the live Passwall2 config.',
+                max_length=16,
+            ),
         ),
         migrations.AlterField(
             model_name='passwall2profile',
             name='enabled',
-            field=models.BooleanField(db_index=True, default=False, help_text='Enable Passwall2 inside the rendered config. Publishing still depends on management mode.'),
+            field=models.BooleanField(
+                db_index=True,
+                default=False,
+                help_text='Enable Passwall2 inside the rendered config. Publishing still depends on management mode.',
+            ),
         ),
     ]

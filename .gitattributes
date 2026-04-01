@@ -1,0 +1,3 @@
+*.sh text eol=lf
+qa-format text eol=lf
+run-qa-checks text eol=lf

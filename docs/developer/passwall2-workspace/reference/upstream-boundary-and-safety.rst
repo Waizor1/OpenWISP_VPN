@@ -1,27 +1,28 @@
 Upstream Boundary and Safety
 ============================
 
-This page keeps the upstream boundary and router-safety guardrails visible for
-every future session.
+This page keeps the upstream boundary and router-safety guardrails visible
+for every future session.
 
 Repository boundary
 -------------------
 
 Effective base:
 
-- upstream Docker OpenWISP ``24.11.2``.
+- upstream Docker OpenWISP ``25.10.2``.
 
 Customization boundary:
 
-- Passwall2 work is treated as a separate plugin/customization overlay rather
-  than a justification for editing upstream OpenWISP core arbitrarily.
+- Passwall2 work is treated as a separate plugin/customization overlay
+  rather than a justification for editing upstream OpenWISP core
+  arbitrarily.
 
 Practical meaning:
 
 - prefer changes in plugin, override, and local integration paths;
 - avoid treating upstream internals as the default extension point;
-- keep documentation explicit about when a statement is about upstream behavior
-  versus local Passwall2 behavior.
+- keep documentation explicit about when a statement is about upstream
+  behavior versus local Passwall2 behavior.
 
 Current safe publication boundary
 ---------------------------------
@@ -34,8 +35,8 @@ Implications:
 
 - one device profile is the last reviewable publication unit;
 - staged versus live separation is still mandatory;
-- any future shared or baseline layer must materialize into device state before
-  any router-facing publication happens;
+- any future shared or baseline layer must materialize into device state
+  before any router-facing publication happens;
 - no direct multi-device live publisher is currently acceptable.
 
 Safety sequencing that must remain in force
@@ -68,13 +69,13 @@ Destructive import:
 
 Split safety logic:
 
-- router-impacting safety rules are still spread across services, forms, admin,
-  signals, and template-sync paths.
+- router-impacting safety rules are still spread across services, forms,
+  admin, signals, and template-sync paths.
 
 Raw-section precedence:
 
-- preserved raw UCI remains useful but can still create precedence ambiguity if
-  future code broadens scope carelessly.
+- preserved raw UCI remains useful but can still create precedence
+  ambiguity if future code broadens scope carelessly.
 
 Secret handling:
 
@@ -84,23 +85,25 @@ Secret handling:
 
 Bulk side effects:
 
-- signal and template-sync behavior can have device-config status and lifecycle
-  side effects that become more dangerous when widened beyond one device.
+- signal and template-sync behavior can have device-config status and
+  lifecycle side effects that become more dangerous when widened beyond
+  one device.
 
 Rollback/history gap:
 
-- the project does not yet have a full rollback/history model for broad rollout.
+- the project does not yet have a full rollback/history model for broad
+  rollout.
 
 Session guardrails
 ------------------
 
 Every future session should preserve these rules:
 
-- product code changes must not widen router impact ahead of the documented
-  phase order;
-- documentation changes must not present target architecture as already safe or
-  implemented;
-- session notes should state clearly whether something is implemented, planned,
-  blocked, or still risky;
-- any proposal that cannot preserve the current device-bound review boundary
-  should be rejected or reduced in scope.
+- product code changes must not widen router impact ahead of the
+  documented phase order;
+- documentation changes must not present target architecture as already
+  safe or implemented;
+- session notes should state clearly whether something is implemented,
+  planned, blocked, or still risky;
+- any proposal that cannot preserve the current device-bound review
+  boundary should be rejected or reduced in scope.

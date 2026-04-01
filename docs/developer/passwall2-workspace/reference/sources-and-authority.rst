@@ -15,7 +15,8 @@ Use this order when deciding what is true:
 4. this workspace's reference notes;
 5. this workspace's status notes.
 
-If two sources disagree, the lower item must be updated or treated as stale.
+If two sources disagree, the lower item must be updated or treated as
+stale.
 
 Primary authoritative documents
 -------------------------------
@@ -23,26 +24,27 @@ Primary authoritative documents
 Normative Passwall2 contract:
 
 - ``docs/developer/passwall2-support-matrix-and-invariants.rst``
-- Why it matters: this is the gating contract for safe implementation order,
-  support claims, invariants, and stop conditions.
+- Why it matters: this is the gating contract for safe implementation
+  order, support claims, invariants, and stop conditions.
 
 Target architecture and rollout guidance:
 
 - ``docs/developer/passwall2-openwisp-architecture.rst``
-- Why it matters: this records the intended design direction and explicitly says
-  what is blocked until earlier gates close.
+- Why it matters: this records the intended design direction and
+  explicitly says what is blocked until earlier gates close.
 
 Roadmap and phased delivery plan:
 
 - ``docs/developer/passwall2-openwisp-implementation-plan.rst``
-- Why it matters: this provides the milestone sequence, deliverables, and phase
-  dependencies used to plan work.
+- Why it matters: this provides the milestone sequence, deliverables, and
+  phase dependencies used to plan work.
 
 Incident record and router-safety constraints:
 
 - ``docs/developer/openwisp-passwall-incident-2026-03-21.rst``
-- Why it matters: this records the real router failure that created the current
-  fail-closed posture and browser-only constraint for that incident path.
+- Why it matters: this records the real router failure that created the
+  current fail-closed posture and browser-only constraint for that
+  incident path.
 
 Code evidence hotspots
 ----------------------
@@ -70,17 +72,18 @@ Use this workspace to answer:
 - which risks need active attention;
 - what changed across sessions.
 
-Do not use this workspace to invent alternate support claims, architecture, or
-incident history.
+Do not use this workspace to invent alternate support claims,
+architecture, or incident history.
 
 Update rules
 ------------
 
-- Update ``reference/`` only when a durable rule, authority mapping, or safety
-  boundary changes.
-- Update ``status/`` whenever progress, blockers, sequencing, or risks change.
-- When changing a status note, link it back to the authoritative document that
-  justifies the statement.
+- Update ``reference/`` only when a durable rule, authority mapping, or
+  safety boundary changes.
+- Update ``status/`` whenever progress, blockers, sequencing, or risks
+  change.
+- When changing a status note, link it back to the authoritative document
+  that justifies the statement.
 
 Authoritative statements that should not be rephrased loosely
 -------------------------------------------------------------
@@ -88,10 +91,13 @@ Authoritative statements that should not be rephrased loosely
 Keep these exact ideas stable across future edits:
 
 - the safe publication boundary is device-bound today;
-- upstream base is effectively Docker OpenWISP ``24.11.2`` with a separate
+- upstream base is effectively Docker OpenWISP ``25.10.2`` with a separate
   plugin/customization overlay;
-- baseline materialization, rollout/apply/rollback, and router-facing API work
-  must not start before earlier safety gates close;
+- baseline materialization, rollout/apply/rollback, and router-facing API
+  work must not start before earlier safety gates close;
+- current repo evidence supports Passwall2 config management, not router
+  package upgrades for Passwall2/Xray/sing-box;
 - imported router state may include secrets and must fail closed until
   redaction, access, and retention rules exist;
-- unsupported or ambiguous imported content must not be silently discarded.
+- unsupported or ambiguous imported content must not be silently
+  discarded.

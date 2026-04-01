@@ -2,11 +2,25 @@ from collections import OrderedDict
 
 from django.utils.translation import gettext_lazy as _
 
-
 OPENWRT_BACKEND = "netjsonconfig.OpenWrt"
+OPENWISP_SSH_CONNECTOR = "openwisp_controller.connection.connectors.ssh.Ssh"
 PASSWALL2_TEMPLATE_NAME = "__passwall2_managed__"
 PASSWALL2_TEMPLATE_PATH = "/etc/config/passwall2"
 PASSWALL2_STAGING_TEMPLATE_PATH = "/etc/openwisp/passwall2.generated"
+PASSWALL2_PACKAGE_MANAGER_OPKG = "opkg"
+PASSWALL2_FULL_UCI_EDITOR_SOURCE = "full_uci_editor"
+PASSWALL2_ROUTER_CONFIG_IMPORT_SOURCE = "router_ssh_import"
+PASSWALL2_ROUTER_CONFIG_FETCH_BEGIN_MARKER = "__OPENWISP_PASSWALL2_BEGIN__"
+PASSWALL2_ROUTER_CONFIG_FETCH_END_MARKER = "__OPENWISP_PASSWALL2_END__"
+SUPPRESS_DEFAULT_STATIC_SECTION_MARKER = "suppress_default_static_section"
+PASSWALL2_PACKAGE_STATUS_STALE_AFTER_HOURS = 24
+PASSWALL2_PACKAGE_UPGRADE_TARGET_PACKAGES = (
+    "luci-app-passwall2",
+    "passwall2",
+    "xray-core",
+    "xray",
+    "sing-box",
+)
 PASSWALL2_DEACTIVATION_LOCK_CONTEXT_KEY = (
     "openwisp_vpn_plugin.passwall2_deactivation_lock"
 )

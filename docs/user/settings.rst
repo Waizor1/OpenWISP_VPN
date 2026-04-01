@@ -86,12 +86,13 @@ properly on your system.
 - **Explanation:** Flag to enable or disable HTTPs. If it is set to
   ``Yes``, letsencrypt certificates are automatically fetched with the
   help of certbot and a cronjob to ensure they stay updated is added. If
-  it is set to ``SelfSigned``, self-signed certificates are used and
-  cronjob for the certificates is set. If set to ``No``, site is
-  accessible via HTTP, if set if ``EXTERNAL``, it tells HTTPs is used but
-  managed by external tool like loadbalancer / provider. Setting this
-  option as ``No`` is not recommended and might break some features, only
-  do it when you know what you are doing.
+  it is set to ``SelfSigned``, a local development root CA is generated
+  and used to sign SAN server certificates for the configured domains; for
+  normal browser access you must trust that root CA on the host OS. If set
+  to ``No``, site is accessible via HTTP, if set if ``EXTERNAL``, it tells
+  HTTPs is used but managed by external tool like loadbalancer / provider.
+  Setting this option as ``No`` is not recommended and might break some
+  features, only do it when you know what you are doing.
 - **Valid Values:** ``External``, ``Yes``, ``SelfSigned``, ``No``.
 - **Default:** ``Yes``.
 

@@ -1,11 +1,14 @@
 import difflib
 import re
+from datetime import date, datetime, time
+from decimal import Decimal
+from uuid import UUID
 
 from django.core.exceptions import ValidationError
+from django.utils.functional import Promise
 from django.utils.translation import gettext_lazy as _
 
 from .parsers import parse_passwall2_uci
-
 
 UCI_OPTION_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 SCALAR_UCI_TYPES = (str, int, float, bool)
@@ -99,6 +102,22 @@ def render_uci_sections(sections):
     return "\n\n".join(rendered_sections).strip() + "\n"
 
 
+def make_json_safe(value):
+    if isinstance(value, Promise):
+        return str(value)
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): make_json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [make_json_safe(item) for item in value]
+    return value
+
+
 def validate_uci_options(value, field_name):
     if not isinstance(value, dict):
         raise ValidationError({field_name: _("Enter a JSON object.")})
@@ -112,10 +131,13 @@ def validate_uci_options(value, field_name):
                 }
             )
         if item is None or isinstance(item, SCALAR_UCI_TYPES):
+            _validate_uci_scalar_text(item, field_name)
             continue
         if isinstance(item, list) and all(
             element is None or isinstance(element, SCALAR_UCI_TYPES) for element in item
         ):
+            for element in item:
+                _validate_uci_scalar_text(element, field_name)
             continue
         raise ValidationError(
             {field_name: _("UCI option values must be scalars or lists of scalars.")}
@@ -137,6 +159,16 @@ def validate_raw_sections(value, field_name):
         name = section.get("name", "")
         if name is not None and not isinstance(name, str):
             raise ValidationError({field_name: _("Raw section names must be strings.")})
+        if isinstance(name, str) and name:
+            if not UCI_OPTION_KEY_RE.match(name):
+                raise ValidationError(
+                    {
+                        field_name: _(
+                            "Raw section names must contain only letters, numbers and underscores."
+                        )
+                    }
+                )
+            _validate_uci_scalar_text(name, field_name)
         entries = section.get("entries", [])
         if not isinstance(entries, list):
             raise ValidationError(
@@ -162,15 +194,31 @@ def validate_raw_sections(value, field_name):
                 )
             item = entry.get("value")
             if item is None or isinstance(item, SCALAR_UCI_TYPES):
+                _validate_uci_scalar_text(item, field_name)
                 continue
             if isinstance(item, list) and all(
                 element is None or isinstance(element, SCALAR_UCI_TYPES)
                 for element in item
             ):
+                for element in item:
+                    _validate_uci_scalar_text(element, field_name)
                 continue
             raise ValidationError(
                 {field_name: _("Raw entry values must be scalars or lists of scalars.")}
             )
+
+
+def _validate_uci_scalar_text(value, field_name):
+    if not isinstance(value, str):
+        return
+    if "\n" in value or "\r" in value:
+        raise ValidationError(
+            {
+                field_name: _(
+                    "UCI values must not contain newline or carriage-return characters."
+                )
+            }
+        )
 
 
 def _classify_sensitive_uci_entry(key, value):

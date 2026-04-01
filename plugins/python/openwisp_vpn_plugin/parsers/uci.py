@@ -13,7 +13,9 @@ def parse_passwall2_uci(text):
         if pending is not None:
             pending['buffer'].append(line)
             if _value_is_closed('\n'.join(pending['buffer']), pending['quote']):
-                value = _decode_uci_value('\n'.join(pending['buffer']), pending['quote'])
+                value = _decode_uci_value(
+                    '\n'.join(pending['buffer']), pending['quote']
+                )
                 current_section['entries'].append(
                     {'kind': pending['kind'], 'key': pending['key'], 'value': value}
                 )
@@ -37,7 +39,9 @@ def parse_passwall2_uci(text):
                 % {'directive': directive, 'line': line_number}
             )
         key, value_text = _split_key_and_value(remainder, line_number)
-        if value_text[:1] in {"'", '"'} and not _value_is_closed(value_text, value_text[0]):
+        if value_text[:1] in {"'", '"'} and not _value_is_closed(
+            value_text, value_text[0]
+        ):
             pending = {
                 'kind': directive,
                 'key': key,
@@ -69,7 +73,9 @@ def _split_directive(stripped, line_number):
 def _parse_config_line(remainder, line_number):
     parts = remainder.split(None, 1)
     if not parts:
-        raise ValidationError(_('Invalid config line at %(line)s.') % {'line': line_number})
+        raise ValidationError(
+            _('Invalid config line at %(line)s.') % {'line': line_number}
+        )
     section_type = parts[0]
     section_name = ''
     if len(parts) == 2:

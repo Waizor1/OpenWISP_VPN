@@ -2,9 +2,8 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.db.models.signals import post_delete, post_migrate, post_save, pre_save
 from django.dispatch import receiver
-from swapper import load_model
-
 from openwisp_controller.config.signals import config_deactivating
+from swapper import load_model
 
 from .constants import OPENWRT_BACKEND
 from .models import (
@@ -27,9 +26,9 @@ from .template_sync import (
     sync_template_binding_for_device,
 )
 
-
 Config = load_model("config", "Config")
 Device = load_model("config", "Device")
+ConnectionCommand = load_model("connection", "Command")
 
 
 def _get_device_config(device_id):
@@ -111,8 +110,6 @@ def ensure_profile_for_device(sender, instance, created, **kwargs):
 
 @receiver(post_save, sender=Config)
 def ensure_template_for_openwrt_config(sender, instance, **kwargs):
-    if instance.backend != OPENWRT_BACKEND:
-        return
     transaction.on_commit(
         lambda: _sync_template_binding_for_device_id(instance.device_id)
     )
@@ -221,3 +218,19 @@ def refresh_config_after_socks_service_save(sender, instance, **kwargs):
 def refresh_config_after_socks_service_delete(sender, instance, **kwargs):
     if instance.profile.is_management_enabled:
         _schedule_config_refresh(instance.profile.device_id)
+
+
+@receiver(post_save, sender=ConnectionCommand)
+def process_router_config_import_command(sender, instance, **kwargs):
+    if instance.status == "in-progress":
+        return
+    try:
+        operation = instance.passwall2_router_config_import_operation
+    except ObjectDoesNotExist:
+        return
+
+    from .services import process_passwall2_router_config_import_operation
+
+    transaction.on_commit(
+        lambda: process_passwall2_router_config_import_operation(operation)
+    )

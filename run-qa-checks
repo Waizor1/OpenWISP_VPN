@@ -2,29 +2,122 @@
 
 set -e
 
+PYTHON_SCRIPTS_DIR=""
+PYTHON_SCRIPTS_SHIMS_DIR=""
+
+ensure_python_scripts_on_path() {
+	scripts_dir=""
+	if command -v python3 >/dev/null; then
+		scripts_dir="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))' 2>/dev/null || true)"
+	fi
+	if [ -n "$scripts_dir" ] && [ ! -f "$scripts_dir/openwisp-qa-check" ]; then
+		scripts_dir=""
+	fi
+	if [ -z "$scripts_dir" ]; then
+		scripts_dir="$(ls -d /mnt/c/Users/*/AppData/Local/Packages/PythonSoftwareFoundation.Python.*/LocalCache/local-packages/Python*/Scripts 2>/dev/null | head -n 1)"
+	fi
+	if [ -z "$scripts_dir" ]; then
+		return
+	fi
+	if command -v cygpath >/dev/null 2>&1 && [[ "$scripts_dir" =~ ^[A-Za-z]:\\ ]]; then
+		scripts_dir="$(cygpath -u "$scripts_dir")"
+	fi
+	PYTHON_SCRIPTS_DIR="$scripts_dir"
+	PATH="$scripts_dir:$PATH"
+}
+
+create_windows_command_shims() {
+	if [ -z "$PYTHON_SCRIPTS_DIR" ]; then
+		return
+	fi
+	shims_dir="$(mktemp -d)"
+	for tool in black checkcommit checkmigrations docstrfmt flake8 isort; do
+		exe_path="$PYTHON_SCRIPTS_DIR/$tool.exe"
+		if [ ! -f "$exe_path" ]; then
+			continue
+		fi
+		cat >"$shims_dir/$tool" <<EOF
+#!/bin/sh
+exec "$exe_path" "\$@"
+EOF
+		chmod +x "$shims_dir/$tool"
+	done
+	PYTHON_SCRIPTS_SHIMS_DIR="$shims_dir"
+	PATH="$shims_dir:$PATH"
+}
+
+cleanup_windows_command_shims() {
+	if [ -n "$PYTHON_SCRIPTS_SHIMS_DIR" ] && [ -d "$PYTHON_SCRIPTS_SHIMS_DIR" ]; then
+		rm -rf "$PYTHON_SCRIPTS_SHIMS_DIR"
+	fi
+}
+
+docker_repo_path() {
+	pwd -W 2>/dev/null || pwd
+}
+
+run_shfmt() {
+	if command -v shfmt >/dev/null; then
+		shfmt -ln=bash "$@"
+		return
+	fi
+	docker run --rm \
+		-v "$(docker_repo_path):/workdir" \
+		-w /workdir \
+		mvdan/shfmt -ln=bash "$@"
+}
+
+run_hadolint() {
+	if command -v hadolint >/dev/null; then
+		hadolint "$@"
+		return
+	fi
+	docker run --rm \
+		-v "$(docker_repo_path):/workdir" \
+		-w /workdir \
+		hadolint/hadolint:v2.12.0 \
+		hadolint "$@"
+}
+
+run_openwisp_qa_check() {
+	if command -v openwisp-qa-check >/dev/null; then
+		openwisp-qa-check "$@"
+		return
+	fi
+	if [ -n "$PYTHON_SCRIPTS_DIR" ] && [ -f "$PYTHON_SCRIPTS_DIR/openwisp-qa-check" ]; then
+		bash "$PYTHON_SCRIPTS_DIR/openwisp-qa-check" "$@"
+		return
+	fi
+	echo "openwisp-qa-check: command not found" >&2
+	return 127
+}
+
+ensure_python_scripts_on_path
+create_windows_command_shims
+trap cleanup_windows_command_shims EXIT
+
 # will be 1 by default when run through github actions
 CI=${CI:-false}
 
 echo ''
 echo 'Python file QA checks...'
-openwisp-qa-check --skip-checkmigrations
+run_openwisp_qa_check --skip-checkmigrations
 
 if [ "$CI" = "false" ]; then
 	echo 'Shell scripts QA checks ...'
 	# check shell scripts formatting
-	sh_files=$(shfmt -f .)
-	shfmt -d .
+	run_shfmt -d .
 fi
 
 echo ''
 echo 'Dockerfile QA checks...'
 
-hadolint ./images/openwisp_freeradius/Dockerfile
-hadolint ./images/openwisp_nfs/Dockerfile
-hadolint ./images/openwisp_postfix/Dockerfile
-hadolint ./images/openwisp_base/Dockerfile
-hadolint ./images/openwisp_api/Dockerfile
-hadolint ./images/openwisp_dashboard/Dockerfile
-hadolint ./images/openwisp_nginx/Dockerfile
-hadolint ./images/openwisp_openvpn/Dockerfile
-hadolint ./images/openwisp_websocket/Dockerfile
+run_hadolint ./images/openwisp_freeradius/Dockerfile
+run_hadolint ./images/openwisp_nfs/Dockerfile
+run_hadolint ./images/openwisp_postfix/Dockerfile
+run_hadolint ./images/openwisp_base/Dockerfile
+run_hadolint ./images/openwisp_api/Dockerfile
+run_hadolint ./images/openwisp_dashboard/Dockerfile
+run_hadolint ./images/openwisp_nginx/Dockerfile
+run_hadolint ./images/openwisp_openvpn/Dockerfile
+run_hadolint ./images/openwisp_websocket/Dockerfile

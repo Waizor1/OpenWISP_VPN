@@ -9,7 +9,7 @@ class OpenwispVpnPluginConfig(AppConfig):
     def ready(self):
         from openwisp_controller.config.models import Config
 
-        from .context import get_passwall2_context
         from . import signals  # noqa: F401
+        from .context import get_passwall2_context
 
         Config.register_context_function(get_passwall2_context)

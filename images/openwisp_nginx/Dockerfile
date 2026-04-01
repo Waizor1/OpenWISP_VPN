@@ -1,17 +1,17 @@
 FROM nginx:1.27.2-alpine
 
+# hadolint ignore=DL3018
 RUN apk add --update --no-cache \
-            openssl~=3.3.2-r1 \
+            openssl~=3.3 \
             py3-pip~=24.0-r2 \
-            certbot~=2.10.0-r1 \
-            certbot-nginx~=2.10.0-r1 && \
+            certbot \
+            certbot-nginx && \
     rm -rf /var/cache/apk/* /tmp/*
 
 WORKDIR /etc/nginx/
 CMD ["sh", "init_command.sh"]
 EXPOSE 80 443
 
-# DL3018
 COPY ./common/services.py \
     ./common/init_command.sh \
     ./common/utils.sh \
@@ -26,7 +26,6 @@ ENV MODULE_NAME=nginx \
     TZ=UTC \
     SSL_CERT_MODE=Yes \
     CERT_ADMIN_EMAIL=example@example.com \
-    NGINX_HTTP2=http2 \
     NGINX_CLIENT_BODY_SIZE=30 \
     NGINX_ADMIN_ALLOW_NETWORK=all \
     NGINX_HTTPS_ALLOWED_IPS=all \

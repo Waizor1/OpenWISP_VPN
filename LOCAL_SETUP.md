@@ -1,6 +1,6 @@
 # OpenWISP local Docker setup
 
-This workspace is pinned to Docker OpenWISP `24.11.2` and prepared for local
+This workspace is pinned to Docker OpenWISP `25.10.2` and prepared for local
 Passwall2/OpenWISP plugin development on Docker Desktop.
 
 ## What is already prepared
@@ -56,13 +56,13 @@ docker compose up -d --no-build
 docker compose ps
 ```
 
-`24.11.2` is pinned through `OPENWISP_IMAGE_TAG` in `.env`.
+`25.10.2` is pinned through `OPENWISP_IMAGE_TAG` in `.env`.
 
 In one local check on March 20, 2026, building from the upstream `24.11.2`
 source tree failed in this workspace. The observed issue appeared consistent
 with Alpine package revision availability in the Dockerfiles, but that should
 be re-checked before treating it as a repository-wide fact. For a working local
-stack, prefer the published `24.11.2` images unless we decide to patch and
+stack, prefer the published `25.10.2` images unless we decide to patch and
 maintain the image build chain ourselves.
 
 ## Verify without touching the hosts file
@@ -86,6 +86,18 @@ the hosts helper below from an elevated PowerShell session:
 powershell -ExecutionPolicy Bypass -File .\scripts\add-openwisp-hosts.ps1
 ```
 
+When `SSL_CERT_MODE=SelfSigned`, the nginx container now generates a local
+OpenWISP development root CA plus SAN certificates for
+`dashboard.openwisp.org` and `api.openwisp.org`. Trust that root CA once in
+your Windows user certificate store:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\trust-openwisp-dev-cert.ps1
+```
+
+If you delete the `openwisp_certs` Docker volume or rotate the development
+certificate authority, run the trust script again.
+
 Then open:
 
 - `https://dashboard.openwisp.org/admin/`
@@ -100,6 +112,19 @@ docker compose exec dashboard python manage.py check
 docker compose exec dashboard python manage.py showmigrations
 docker compose exec dashboard python manage.py test openwisp_vpn_plugin
 ```
+
+## Router bootstrap helpers
+
+- Windows local helper:
+  `powershell -ExecutionPolicy Bypass -File .\scripts\prepare-openwrt-router.ps1`
+- Linux / server helper:
+  `bash ./scripts/prepare-openwrt-router.sh --controller-host your.domain`
+- Server env template:
+  `.env.server.example`
+
+The Linux helper reads the current OpenWISP organization `shared_secret`
+from the running `dashboard` container and prints the OpenWrt bootstrap
+commands for `openwisp-config` and `openwisp-monitoring`.
 
 ## Documentation and next planning step
 

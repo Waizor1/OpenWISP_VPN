@@ -4,7 +4,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('openwisp_vpn_plugin', '0003_passwall2profile_management_mode_and_more'),
     ]
@@ -13,16 +12,28 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='passwall2node',
             name='uci_name',
-            field=models.CharField(blank=True, help_text='Optional fixed UCI section name, mainly used for imported nodes.', max_length=64),
+            field=models.CharField(
+                blank=True,
+                help_text='Optional fixed UCI section name, mainly used for imported nodes.',
+                max_length=64,
+            ),
         ),
         migrations.AddField(
             model_name='passwall2profile',
             name='raw_sections',
-            field=models.JSONField(blank=True, default=list, help_text='Unsupported Passwall2 sections preserved during import so the rendered file does not drop them.'),
+            field=models.JSONField(
+                blank=True,
+                default=list,
+                help_text='Unsupported Passwall2 sections preserved during import so the rendered file does not drop them.',
+            ),
         ),
         migrations.AddField(
             model_name='passwall2subscription',
             name='uci_name',
-            field=models.CharField(blank=True, help_text='Optional fixed UCI section name, mainly used for imported subscriptions.', max_length=64),
+            field=models.CharField(
+                blank=True,
+                help_text='Optional fixed UCI section name, mainly used for imported subscriptions.',
+                max_length=64,
+            ),
         ),
     ]

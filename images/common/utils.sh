@@ -44,22 +44,122 @@ function create_prod_certs {
 }
 
 function create_dev_certs {
+	DEV_CA_DIR=/etc/letsencrypt/dev-ca
+	DEV_CA_KEY=${DEV_CA_DIR}/openwisp-dev-root-ca.key.pem
+	DEV_CA_CERT=${DEV_CA_DIR}/openwisp-dev-root-ca.crt.pem
+	DEV_CA_SERIAL=${DEV_CA_DIR}/openwisp-dev-root-ca.srl
+
+	create_dev_ca() {
+		if [ -f "$DEV_CA_KEY" ] && [ -f "$DEV_CA_CERT" ]; then
+			return 0
+		fi
+
+		mkdir -p "$DEV_CA_DIR"
+		ca_config=$(mktemp)
+		cat >"$ca_config" <<'EOF'
+[req]
+prompt = no
+distinguished_name = req_distinguished_name
+x509_extensions = v3_ca
+
+[req_distinguished_name]
+CN = OpenWISP Dev Local CA
+
+[v3_ca]
+basicConstraints = critical, CA:true, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always,issuer
+EOF
+
+		openssl req -x509 -newkey rsa:4096 \
+			-keyout "$DEV_CA_KEY" \
+			-out "$DEV_CA_CERT" \
+			-days 3650 -nodes \
+			-config "$ca_config"
+		chmod 600 "$DEV_CA_KEY"
+		rm -f "$ca_config"
+	}
+
+	dev_cert_has_expected_san() {
+		cert_path="$1"
+		domain_name="$2"
+		openssl x509 -in "$cert_path" -noout -ext subjectAltName 2>/dev/null |
+			grep -F "DNS:${domain_name}" >/dev/null
+	}
+
+	dev_cert_signed_by_dev_ca() {
+		cert_path="$1"
+		openssl x509 -in "$cert_path" -noout -issuer 2>/dev/null |
+			grep -F "OpenWISP Dev Local CA" >/dev/null
+	}
+
+	create_signed_dev_leaf_cert() {
+		domain_name="$1"
+		cert_dir=/etc/letsencrypt/live/${domain_name}
+		private_key=${cert_dir}/privkey.pem
+		fullchain=${cert_dir}/fullchain.pem
+		leaf_cert=${cert_dir}/cert.pem
+		csr_path=${cert_dir}/${domain_name}.csr.pem
+
+		if [ -f "$private_key" ] &&
+			[ -f "$fullchain" ] &&
+			dev_cert_has_expected_san "$fullchain" "$domain_name" &&
+			dev_cert_signed_by_dev_ca "$fullchain"; then
+			return 0
+		fi
+
+		rm -f "$private_key" "$fullchain" "$leaf_cert" "$csr_path"
+
+		server_config=$(mktemp)
+		cat >"$server_config" <<EOF
+[req]
+prompt = no
+distinguished_name = req_distinguished_name
+req_extensions = req_ext
+
+[req_distinguished_name]
+CN = ${domain_name}
+
+[req_ext]
+subjectAltName = DNS:${domain_name}
+
+[server_cert]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:${domain_name}
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid,issuer
+EOF
+
+		openssl req -new -newkey rsa:4096 \
+			-keyout "$private_key" \
+			-out "$csr_path" \
+			-nodes \
+			-config "$server_config"
+		openssl x509 -req \
+			-in "$csr_path" \
+			-CA "$DEV_CA_CERT" \
+			-CAkey "$DEV_CA_KEY" \
+			-CAcreateserial \
+			-CAserial "$DEV_CA_SERIAL" \
+			-out "$leaf_cert" \
+			-days 825 \
+			-sha256 \
+			-extfile "$server_config" \
+			-extensions server_cert
+		cat "$leaf_cert" "$DEV_CA_CERT" >"$fullchain"
+		chmod 600 "$private_key"
+		rm -f "$csr_path" "$server_config"
+	}
+
 	# Ensure required directories exist
 	mkdir -p /etc/letsencrypt/live/${DASHBOARD_DOMAIN}/
 	mkdir -p /etc/letsencrypt/live/${API_DOMAIN}/
-	# Create self-signed certificates
-	if [ ! -f /etc/letsencrypt/live/${DASHBOARD_DOMAIN}/privkey.pem ]; then
-		openssl req -x509 -newkey rsa:4096 \
-			-keyout /etc/letsencrypt/live/${DASHBOARD_DOMAIN}/privkey.pem \
-			-out /etc/letsencrypt/live/${DASHBOARD_DOMAIN}/fullchain.pem \
-			-days 365 -nodes -subj '/CN=OpenWISP'
-	fi
-	if [ ! -f /etc/letsencrypt/live/${API_DOMAIN}/privkey.pem ]; then
-		openssl req -x509 -newkey rsa:4096 \
-			-keyout /etc/letsencrypt/live/${API_DOMAIN}/privkey.pem \
-			-out /etc/letsencrypt/live/${API_DOMAIN}/fullchain.pem \
-			-days 365 -nodes -subj '/CN=OpenWISP'
-	fi
+	create_dev_ca
+	create_signed_dev_leaf_cert ${DASHBOARD_DOMAIN}
+	create_signed_dev_leaf_cert ${API_DOMAIN}
 }
 
 function nginx_dev {
@@ -238,8 +338,7 @@ function openvpn_config_checksum {
 }
 
 function openvpn_config_download {
-	curl --silent --retry 10 --retry-delay 5 --retry-max-time 300\
-		--insecure --output vpn.tar.gz \
+	curl --silent --retry 10 --retry-delay 5 --retry-max-time 300 --insecure --output vpn.tar.gz \
 		${API_INTERNAL}/controller/vpn/download-config/$UUID/?key=$KEY
 	curl --silent --insecure --output checksum \
 		${API_INTERNAL}/controller/vpn/checksum/$UUID/?key=$KEY
@@ -249,7 +348,7 @@ function openvpn_config_download {
 
 function crl_download {
 	curl --silent --insecure --output revoked.crl \
-	${DASHBOARD_INTERNAL}/admin/pki/ca/x509/ca/${CA_UUID}.crl
+		${DASHBOARD_INTERNAL}/admin/pki/ca/x509/ca/${CA_UUID}.crl
 }
 
 function init_send_network_topology {

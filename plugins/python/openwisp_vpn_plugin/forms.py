@@ -1,5 +1,7 @@
 from django import forms
+from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.forms.models import BaseInlineFormSet
+from django.utils.translation import gettext_lazy as _
 
 from .models import Passwall2Node, Passwall2Profile, Passwall2SocksService
 from .safety import evaluate_management_mode_transition
@@ -39,9 +41,12 @@ class Passwall2ProfileAdminForm(forms.ModelForm):
     def __init__(self, *args, request_user=None, **kwargs):
         self.request_user = request_user
         super().__init__(*args, **kwargs)
+        self.fields.pop("raw_sections", None)
         self.original_management_mode = self.instance.management_mode
         self.instance._original_management_mode = self.original_management_mode
-        self.instance._allow_acknowledged_import_conflicts = False
+        self.instance._allow_acknowledged_import_conflicts = (
+            self.instance.has_acknowledged_import_conflicts
+        )
         self.pending_import_conflict_acknowledgement = None
         if self.instance.pk:
             queryset = self.instance.nodes.order_by("sort_order", "name")
@@ -79,6 +84,11 @@ class Passwall2ProfileAdminForm(forms.ModelForm):
                         "acknowledge_latest_import_conflicts",
                         "A logged-in admin user is required to acknowledge the latest import conflicts.",
                     )
+                elif not getattr(self.request_user, "is_staff", False):
+                    self.add_error(
+                        "acknowledge_latest_import_conflicts",
+                        "A staff admin user is required to acknowledge the latest import conflicts.",
+                    )
                 if not acknowledgement_reason:
                     self.add_error(
                         "latest_import_conflict_acknowledgement_reason",
@@ -91,19 +101,33 @@ class Passwall2ProfileAdminForm(forms.ModelForm):
                 ):
                     has_pending_acknowledgement = True
                     self.pending_import_conflict_acknowledgement = {
+                        "snapshot_id": snapshot.pk,
                         "reason": acknowledgement_reason,
                         "actor": self.request_user,
                     }
-                    self.instance._allow_acknowledged_import_conflicts = True
+        raw_sections_field_name = self.add_prefix("raw_sections")
+        if "raw_sections" in self.fields and raw_sections_field_name in self.data:
+            raw_sections = cleaned_data.get("raw_sections") or []
+        else:
+            raw_sections = self.instance.raw_sections
         transition = evaluate_management_mode_transition(
             requested_management_mode=management_mode,
-            raw_sections=cleaned_data.get("raw_sections") or [],
+            raw_sections=raw_sections or [],
             original_management_mode=self.original_management_mode,
             has_unresolved_import_conflicts=(
                 self.instance.has_blocking_import_conflicts
                 and not has_pending_acknowledgement
             ),
+            allow_acknowledged_import_conflicts=(
+                self.instance.has_acknowledged_import_conflicts
+                or has_pending_acknowledgement
+            ),
         )
+        self.instance._allow_acknowledged_import_conflicts = (
+            self.instance.has_acknowledged_import_conflicts
+            or has_pending_acknowledgement
+        )
+        self.instance._confirm_live_takeover = bool(confirm_live_takeover)
         for error in transition["blocked_errors"]:
             self.add_error(error["field"], error["message"])
         if transition["blocked_errors"]:
@@ -125,6 +149,43 @@ class Passwall2ImportForm(forms.Form):
             "and switch back to draft mode."
         ),
     )
+
+
+class Passwall2FullConfigForm(forms.Form):
+    uci_config = forms.CharField(
+        label="Full /etc/config/passwall2",
+        widget=forms.Textarea(attrs={"rows": 36, "cols": 120}),
+        help_text=(
+            "This editor exposes the full unredacted Passwall2 draft, including "
+            "unsupported sections and secret-bearing values. Saving re-imports the "
+            "entire UCI text back into the current device draft without bypassing the "
+            "existing staged/live safety workflow."
+        ),
+    )
+
+
+class Passwall2BaselineMaterializationForm(forms.Form):
+    target_profiles = forms.ModelMultipleChoiceField(
+        queryset=Passwall2Profile.objects.none(),
+        label=_("Target profiles"),
+        widget=FilteredSelectMultiple(_("Target profiles"), is_stacked=False),
+        help_text=_(
+            "Explicit-list only. The current narrow baseline slice materializes into "
+            "device drafts only and records blocked results without writes."
+        ),
+    )
+
+    def __init__(self, *args, baseline_revision=None, **kwargs):
+        self.baseline_revision = baseline_revision
+        super().__init__(*args, **kwargs)
+        self.fields[
+            "target_profiles"
+        ].queryset = Passwall2Profile.objects.select_related(
+            "device",
+            "device__organization",
+        ).order_by(
+            "device__name", "pk"
+        )
 
 
 class Passwall2SocksServiceAdminForm(forms.ModelForm):

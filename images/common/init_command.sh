@@ -5,6 +5,17 @@ source utils.sh
 
 init_conf
 
+cleanup_stale_pidfile() {
+	pidfile="$1"
+	if [ -f "$pidfile" ]; then
+		pid="$(cat "$pidfile" 2>/dev/null || true)"
+		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+			return 0
+		fi
+		rm -f "$pidfile"
+	fi
+}
+
 # Start services
 if [ "$MODULE_NAME" = 'dashboard' ]; then
 	if [ "$OPENWISP_GEOCODING_CHECK" = 'True' ]; then
@@ -14,6 +25,9 @@ if [ "$MODULE_NAME" = 'dashboard' ]; then
 	python manage.py migrate --noinput
 	test -f "$SSH_PRIVATE_KEY_PATH" || ssh-keygen -t ed25519 -f "$SSH_PRIVATE_KEY_PATH" -N ""
 	python load_init_data.py
+	if [ "$ENABLE_OPENWISP_VPN_PLUGIN" = 'True' ]; then
+		python manage.py repair_runtime_compat
+	fi
 	python manage.py collectstatic --noinput
 	start_uwsgi
 elif [ "$MODULE_NAME" = 'postfix' ]; then
@@ -68,6 +82,9 @@ elif [ "$MODULE_NAME" = 'nginx' ]; then
 	nginx -g 'daemon off;'
 elif [ "$MODULE_NAME" = 'celery' ]; then
 	python services.py database redis dashboard
+	cleanup_stale_pidfile /opt/openwisp/celery.pid
+	cleanup_stale_pidfile /opt/openwisp/celery_network.pid
+	cleanup_stale_pidfile /opt/openwisp/celery_firmware_upgrader.pid
 	echo "Starting the 'default' celery worker"
 	celery -A openwisp worker -l ${DJANGO_LOG_LEVEL} --queues celery \
 		-n celery@%h --logfile /opt/openwisp/logs/celery.log \
@@ -94,6 +111,8 @@ elif [ "$MODULE_NAME" = 'celery' ]; then
 elif [ "$MODULE_NAME" = 'celery_monitoring' ]; then
 	python services.py database redis dashboard
 	if [[ "$USE_OPENWISP_MONITORING" == "True" && "$USE_OPENWISP_CELERY_MONITORING" == 'True' ]]; then
+		cleanup_stale_pidfile /opt/openwisp/celery_monitoring.pid
+		cleanup_stale_pidfile /opt/openwisp/celery_monitoring_checks.pid
 		echo "Starting the 'monitoring' celery worker"
 		celery -A openwisp worker -l ${DJANGO_LOG_LEVEL} --queues monitoring \
 			-n monitoring@%h --logfile /opt/openwisp/logs/celery_monitoring.log \

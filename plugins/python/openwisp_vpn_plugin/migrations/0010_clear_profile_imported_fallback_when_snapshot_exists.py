@@ -7,7 +7,9 @@ def clear_profile_imported_fallback_when_snapshot_exists(apps, schema_editor):
     profile_ids_with_snapshots = Snapshot.objects.values_list("profile_id", flat=True)
     Profile.objects.filter(
         pk__in=profile_ids_with_snapshots,
-    ).exclude(last_imported_uci="").update(last_imported_uci="")
+    ).exclude(
+        last_imported_uci=""
+    ).update(last_imported_uci="")
 
 
 class Migration(migrations.Migration):

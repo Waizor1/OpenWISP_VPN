@@ -9,16 +9,18 @@ from .constants import (
 )
 from .safety import evaluate_template_binding
 
-
 Config = load_model("config", "Config")
 Template = load_model("config", "Template")
 
 
 def is_config_deactivating_or_deactivated(config):
-    checker = getattr(config, "is_deactivating_or_deactivated", None)
+    # A finished "deactivated" config may be recovered explicitly once the
+    # Passwall2 lock is cleared again; only the active deactivation phase
+    # should block template re-attachment or config refresh.
+    checker = getattr(config, "is_deactivating", None)
     if callable(checker):
         return checker()
-    return getattr(config, "status", "") in {"deactivating", "deactivated"}
+    return getattr(config, "status", "") == "deactivating"
 
 
 def has_passwall2_deactivation_lock(config):
@@ -101,7 +103,14 @@ def sync_template_binding_for_device(device, template=None):
         return "no-config"
     device = config.device
     if config.backend != OPENWRT_BACKEND:
-        return "unsupported-backend"
+        cleaned = False
+        template = template or ensure_passwall2_template()
+        if config.templates.filter(pk=template.pk).exists():
+            config.templates.remove(template)
+            cleaned = True
+        if has_passwall2_deactivation_lock(config):
+            cleaned = set_passwall2_deactivation_lock(config, locked=False) or cleaned
+        return "detached" if cleaned else "unsupported-backend"
     template = template or ensure_passwall2_template()
     try:
         profile = device.passwall2_profile
@@ -134,8 +143,6 @@ def sync_template_binding_for_device(device, template=None):
 
 def sync_template_binding_for_all_configs():
     template = ensure_passwall2_template()
-    for config in Config.objects.filter(backend=OPENWRT_BACKEND).select_related(
-        "device"
-    ):
+    for config in Config.objects.select_related("device"):
         sync_template_binding_for_device(config.device, template=template)
     return template

@@ -1,0 +1,47 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block extrahead %}
+{{ block.super }}
+{{ media }}
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+  &rsaquo;
+  <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+  &rsaquo;
+  <a href="{% url 'admin:openwisp_vpn_plugin_passwall2baselinerevision_changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+  &rsaquo;
+  <a href="{% url 'admin:openwisp_vpn_plugin_passwall2baselinerevision_change' original.pk %}">{{ original }}</a>
+  &rsaquo;
+  {% translate 'Materialize baseline into device drafts' %}
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <fieldset class="module aligned">
+      {% for field in form %}
+      <div class="form-row">
+        {{ field.errors }}
+        <div>
+          {{ field.label_tag }}
+          {{ field }}
+          {% if field.help_text %}
+          <div class="help">{{ field.help_text }}</div>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </fieldset>
+    <div class="submit-row">
+      <input type="submit" class="default" value="{% translate 'Materialize into drafts' %}">
+      <a href="{% url 'admin:openwisp_vpn_plugin_passwall2baselinerevision_change' original.pk %}" class="button cancel-link">{% translate 'Cancel' %}</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
